@@ -71,6 +71,8 @@ input,select,textarea{font-family:inherit;font-size:14px}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:13px 17px;
          border-bottom:1px solid var(--line)}
 .toolbar input[type=search]{padding:9px 12px;border:1px solid var(--line);border-radius:8px;min-width:260px}
+.daterange{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.daterange input[type=date]{padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-width:140px}
 .toolbar .count{color:var(--muted);font-size:12.5px;margin-left:auto}
 .table-wrap{overflow:auto}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -93,12 +95,45 @@ tbody tr:hover{background:#fafbff}
 .cell-num{width:120px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:12.5px}
 .cell-num:focus{outline:2px solid #bfd7ff;border-color:var(--blue)}
 
-/* ---------- Hàng biến thể trong form ---------- */
-.variant-row{display:grid;grid-template-columns:1.1fr 1fr 1fr 1fr .7fr auto;gap:6px;margin-bottom:6px}
-.variant-row input{padding:7px 8px;border:1px solid var(--line);border-radius:7px;
-                   font-size:12.5px;min-width:0}
-.variant-row input:focus{outline:2px solid #bfd7ff;border-color:var(--blue)}
-@media (max-width:860px){.variant-row{grid-template-columns:1fr 1fr}}
+/* ---------- Bảng biến thể (dung lượng × màu) ---------- */
+.variant-row{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:10px;
+             background:#fff;display:flex;flex-direction:column;gap:10px}
+
+/* Hàng 1: Dung lượng, Màu, Ảnh */
+.variant-row-top{display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.variant-row-top input{flex:0 0 auto;min-width:110px;padding:8px 10px;border:1px solid var(--line);
+  border-radius:8px;font-size:13px;box-sizing:border-box}
+.variant-images{flex:1;min-width:200px;display:flex;flex-direction:column;gap:8px}
+.variant-images .image-list{border:1px dashed var(--line);border-radius:8px;padding:8px 10px;
+  background:#fafbfc;min-height:38px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.variant-images .img-add{align-self:flex-start;padding:6px 12px;font-size:12.5px}
+
+/* Các ô ảnh con */
+.image-item{display:flex;gap:6px;align-items:center;margin:0}
+.image-item input{flex:1;min-width:120px;padding:6px 8px;font-size:12.5px;box-sizing:border-box}
+.image-item button{padding:2px 6px;font-size:13px;line-height:1}
+
+/* Nút chọn file trong ô ảnh */
+.img-file-btn{padding:2px 8px;font-size:12.5px;line-height:1}
+
+/* Preview ảnh (ảnh đại diện) sau khi chọn từ máy */
+#fImagePreview{max-width:170px;max-height:130px;border:1px solid var(--line);border-radius:6px}
+
+/* Hàng 2: Giá bán, Giá gốc, Tồn, Xoá */
+.variant-row-bottom{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.variant-row-bottom input{flex:0 0 auto;min-width:130px;padding:8px 10px;border:1px solid var(--line);
+  border-radius:8px;font-size:13px;box-sizing:border-box}
+.variant-row-bottom .btn.sm.danger{padding:8px 14px;font-size:13px;margin-left:auto}
+
+.variant-table{width:100%;border-collapse:separate;border-spacing:0 8px;font-size:13px}
+.variant-table th{text-align:left;padding:8px 10px;font-size:12px;color:#667085;font-weight:700;
+  border-bottom:2px solid #f2f4f7;background:transparent}
+.variant-table td{padding:10px 10px;border-bottom:1px solid #f2f4f7;vertical-align:top}
+.variant-table td input{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;
+  font-size:12.5px;box-sizing:border-box}
+.variant-table td input:focus{outline:2px solid #bfd7ff;border-color:var(--blue)}
+.variant-table .btn.sm{padding:4px 8px;font-size:12px}
+.variant-table .img-add{padding:4px 10px;font-size:12px;margin-top:6px;float:left;clear:both}
 
 /* ---------- Nhãn trạng thái ---------- */
 .pill{display:inline-block;border-radius:20px;padding:3px 10px;font-size:11.5px;font-weight:700;
@@ -149,4 +184,57 @@ tbody tr:hover{background:#fafbff}
   .side a{white-space:nowrap;padding:8px 10px}
   .main{padding:16px 14px 50px}
   .grid2{grid-template-columns:1fr}
+}
+
+/* =====================================================================
+   HỖ TRỢ TRỰC TUYẾN — bố cục hai cột trong tab "Hỗ trợ"
+   ===================================================================== */
+.sp-layout{display:grid;grid-template-columns:310px 1fr;gap:0;
+           background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+           overflow:hidden;min-height:calc(100vh - 150px)}
+.sp-list{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sp-list .sp-search{padding:11px 12px;border-bottom:1px solid var(--line)}
+.sp-list .sp-search input{width:100%;padding:8px 11px;border:1px solid var(--line);border-radius:8px}
+.sp-convs{overflow-y:auto;flex:1}
+.sp-conv{display:flex;gap:10px;padding:11px 13px;border-bottom:1px solid #f2f4f7;cursor:pointer;transition:background .12s}
+.sp-conv:hover{background:#fafbff}
+.sp-conv.active{background:#eef6ff;box-shadow:inset 3px 0 0 var(--blue)}
+.sp-conv .av{width:34px;height:34px;border-radius:50%;flex:none;display:flex;align-items:center;
+             justify-content:center;font-weight:800;font-size:13px;background:#e4e7ec;color:#475467}
+.sp-conv.unread .av{background:var(--blue);color:#fff}
+.sp-conv .meta{min-width:0;flex:1}
+.sp-conv .meta b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-conv .meta small{display:block;color:var(--muted);font-size:11.5px;white-space:nowrap;
+                     overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.sp-conv .rt{flex:none;text-align:right;font-size:10.5px;color:var(--muted)}
+.sp-conv .rt .dot{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;
+                  border-radius:9px;background:var(--red);color:#fff;font-weight:800;font-size:10.5px;margin-top:4px}
+
+.sp-chat{display:flex;flex-direction:column;min-height:0}
+.sp-chat-head{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;
+              align-items:center;gap:10px;flex-wrap:wrap}
+.sp-chat-head .who b{font-size:14px}
+.sp-chat-head .who small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.sp-chat-head .sp-actions{margin-left:auto;display:flex;gap:6px}
+.sp-body{flex:1;overflow-y:auto;padding:16px;background:#f8f9fc;display:flex;
+         flex-direction:column;gap:8px;min-height:260px}
+.sp-empty{padding:36px;text-align:center;color:var(--muted);font-size:13.5px;line-height:1.7}
+.sp-empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:5px}
+
+.sp-msg{max-width:74%;padding:9px 12px;border-radius:12px;font-size:13px;line-height:1.5;
+        white-space:pre-wrap;word-wrap:break-word;box-shadow:0 1px 2px #10182812}
+.sp-msg.user{align-self:flex-start;background:#fff;border:1px solid var(--line);border-bottom-left-radius:4px}
+.sp-msg.admin{align-self:flex-end;background:var(--blue);color:#fff;border-bottom-right-radius:4px}
+.sp-msg .m{display:block;font-size:10.5px;opacity:.75;margin-top:4px}
+.sp-msg .w{display:block;font-size:10.5px;font-weight:800;opacity:.85;margin-bottom:3px}
+
+.sp-foot{border-top:1px solid var(--line);padding:10px 14px;display:flex;gap:8px;align-items:flex-end}
+.sp-foot textarea{flex:1;border:1px solid var(--line);border-radius:9px;padding:9px 11px;
+                  resize:none;max-height:110px;font-family:inherit;font-size:13.5px}
+.sp-foot textarea:focus{outline:2px solid #bfd7ff;border-color:var(--blue)}
+
+@media (max-width:900px){
+  .sp-layout{grid-template-columns:1fr}
+  .sp-list{border-right:0;border-bottom:1px solid var(--line);max-height:240px}
+  .sp-msg{max-width:88%}
 }

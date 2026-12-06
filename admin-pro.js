@@ -12,10 +12,20 @@ const state = {
   customers: [],
   orders: [],
   categories: [],
+  /* Hỗ trợ trực tuyến */
+  support: {
+    conversations: [],
+    activeId: null,
+    messages: [],
+    unread: 0,
+    q: ''
+  },
   socket: null,
   pollTimer: null,
   connected: false,
   orderFilter: '',
+  orderFrom: '',
+  orderTo: '',
   search: { products: '', customers: '', orders: '' }
 };
 
@@ -124,9 +134,9 @@ function bootApp() {
     `<div style="margin-top:8px"><button class="btn sm ghost" onclick="logout()">Đăng xuất</button></div>`;
 
   const perms = {
-    superadmin: ['dashboard', 'orders', 'products', 'customers'],
-    orders: ['dashboard', 'orders', 'customers'],
-    catalog: ['dashboard', 'products']
+    superadmin: ['dashboard', 'orders', 'products', 'customers', 'support'],
+    orders: ['dashboard', 'orders', 'customers', 'support'],
+    catalog: ['dashboard', 'products', 'support']
   }[admin.role] || ['dashboard'];
 
   document.querySelectorAll('.side a[data-tab]').forEach((a) => {
@@ -220,6 +230,43 @@ function connectSocket() {
     if (i >= 0) state.customers[i] = u;
     if (state.tab === 'customers') render();
   });
+
+  /* ---- Hỗ trợ trực tuyến ---- */
+  socket.on('support:message', ({ conversation, message }) => {
+    if (conversation) upsertConversation(conversation);
+    if (message && state.support.activeId === message.conversationId) {
+      if (!state.support.messages.some((m) => m.id === message.id)) {
+        state.support.messages.push(message);
+        if (state.tab === 'support') renderSupportMessages();
+      }
+      /* Đang mở đúng hội thoại -> đánh dấu đã đọc */
+      if (message.senderKind === 'user' && state.tab === 'support') markSupportRead(message.conversationId);
+    }
+    if (message && message.senderKind === 'user') {
+      toast('💬 Tin nhắn mới từ ' + ((conversation && conversation.customerName) || 'khách hàng'));
+    }
+    renderSupportBadge();
+    if (state.tab === 'support') renderSupportList();
+  });
+
+  socket.on('support:unread', (summary) => {
+    state.support.unread = (summary && summary.unread) || 0;
+    renderSupportBadge();
+  });
+
+  socket.on('support:conversation', (conversation) => {
+    upsertConversation(conversation);
+    if (state.tab === 'support') renderSupportList();
+  });
+
+  socket.on('support:read', ({ conversationId, by }) => {
+    if (by !== 'admin') return;
+    const c = state.support.conversations.find((x) => x.id === conversationId);
+    if (c) c.unreadForAdmin = 0;
+    state.support.unread = state.support.conversations.reduce((s, x) => s + (x.unreadForAdmin || 0), 0);
+    renderSupportBadge();
+    if (state.tab === 'support') renderSupportList();
+  });
 }
 
 /* Polling dự phòng: chỉ chạy khi WebSocket không kết nối được */
@@ -249,7 +296,9 @@ async function refresh(quiet) {
 
     const jobs = [];
     if (perms.includes('orders')) {
-      jobs.push(api('/admin/orders').then((d) => { state.orders = d; }));
+      jobs.push(api('/admin/orders?status=' + encodeURIComponent(state.orderFilter || '') +
+        '&from=' + encodeURIComponent(state.orderFrom || '') +
+        '&to=' + encodeURIComponent(state.orderTo || '')).then((d) => { state.orders = d; }));
     }
     if (perms.includes('products')) {
       jobs.push(api('/admin/products').then((d) => { state.products = d; }));
@@ -257,6 +306,13 @@ async function refresh(quiet) {
     if (perms.includes('customers')) {
       jobs.push(api('/admin/customers').then((d) => { state.customers = d; }));
     }
+    /* Hỗ trợ: nạp danh sách hội thoại cho badge trên menu */
+    jobs.push(api('/admin/support/conversations?q=' + encodeURIComponent(state.support.q || ''))
+      .then((d) => {
+        state.support.conversations = d;
+        state.support.unread = d.reduce((s, c) => s + (c.unreadForAdmin || 0), 0);
+      })
+      .catch(() => { /* role không có quyền -> bỏ qua */ }));
     if (!state.categories.length) {
       jobs.push(api('/categories').then((d) => { state.categories = d; }));
     }
@@ -276,14 +332,31 @@ function renderNavBadge() {
   el.textContent = n;
 }
 
+/* Badge tin nhắn hỗ trợ chưa đọc (hiện trên menu "Hỗ trợ") */
+function renderSupportBadge() {
+  const el = $('navSupport');
+  if (!el) return;
+  const n = state.support.unread || 0;
+  el.style.display = n ? '' : 'none';
+  el.textContent = n > 99 ? '99+' : n;
+}
+
 /* ------------------------------ Điều phối khung nhìn ------------------------------ */
 function render() {
   const box = $('main');
   if (state.tab === 'dashboard') box.innerHTML = viewDashboard();
   else if (state.tab === 'orders') box.innerHTML = viewOrders();
   else if (state.tab === 'products') box.innerHTML = viewProducts();
+  else if (state.tab === 'support') {
+    box.innerHTML = viewSupport();
+    /* Dựng lại khung chat -> phải gắn lại phím Enter cho ô nhập */
+    bindSupportInput();
+    const spBody = $('spBody');
+    if (spBody) spBody.scrollTop = spBody.scrollHeight;
+  }
   else box.innerHTML = viewCustomers();
   renderLive();
+  renderSupportBadge();
 }
 
 const head = (title, sub) =>
@@ -295,12 +368,26 @@ const pill = (status) =>
 
 /* ------------------------------ Tổng quan ------------------------------ */
 function viewDashboard() {
-  const today = new Date().toDateString();
-  const valid = state.orders.filter((o) => o.status !== 'rejected');
+  const now = new Date();
+  const today = now.toDateString();
+  const afterNoon = now.getHours() >= 12;
+
+  const isTodayOrder = (o) => new Date(o.createdAt).toDateString() === today;
+  const isFinished = (o) => o.status === 'delivered' || o.status === 'rejected';
+
+  /* Chỉ hiển thị đơn của hôm nay, PLUS đơn chưa kết thúc từ các ngày trước */
+  const todayOrders = state.orders.filter((o) => isTodayOrder(o) || !isFinished(o));
+
+  const valid = todayOrders.filter((o) => o.status !== 'rejected');
   const revenue = (list) => list.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
-  const revToday = revenue(valid.filter((o) => new Date(o.createdAt).toDateString() === today));
-  const pending = state.orders.filter((o) => o.status === 'pending');
+  const revToday = revenue(valid);
+  const pending = todayOrders.filter((o) => o.status === 'pending');
   const lowStock = state.products.filter((p) => p.stock <= 5 && p.status === 'active');
+
+  /* Sau 12h PM chỉ hiện đơn chưa kết thúc; qua ngày chỉ hiện đơn chưa kết thúc */
+  const displayPending = todayOrders.filter((o) =>
+    afterNoon || isFinished(o) ? !isFinished(o) : true
+  );
 
   const stat = (k, v, s, cls) =>
     `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div>
@@ -315,9 +402,9 @@ function viewDashboard() {
     </div>
     <div class="panel">
       <h2>Đơn mới cần duyệt</h2>
-      ${pending.length ? `<div class="table-wrap"><table>
+      ${displayPending.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Mã đơn</th><th>Khách</th><th>Sản phẩm</th><th>Tổng</th><th></th></tr></thead>
-        <tbody>${pending.slice(0, 6).map((o) => `<tr>
+        <tbody>${displayPending.slice(0, 6).map((o) => `<tr>
           <td class="mono">${esc(o.code)}</td>
           <td>${esc(o.customerName)}<br><span class="muted">${esc(o.customerPhone)}</span></td>
           <td>${o.items.map((i) => esc(i.productName) + ' ×' + i.quantity).join('<br>')}</td>
@@ -341,8 +428,26 @@ function viewDashboard() {
 }
 /* ------------------------------ Đơn hàng ------------------------------ */
 function viewOrders() {
+  const now = new Date();
+  const today = now.toDateString();
+  const afterNoon = now.getHours() >= 12;
+
+  const isTodayOrder = (o) => new Date(o.createdAt).toDateString() === today;
+  const isFinished = (o) => o.status === 'delivered' || o.status === 'rejected';
+
+  /* Chỉ lấy đơn của hôm nay, PLUS đơn chưa kết thúc từ các ngày trước */
+  const todayOrders = state.orders.filter((o) => isTodayOrder(o) || !isFinished(o));
+
   const tabs = [['', 'Tất cả']].concat(Object.keys(STATUS_LABEL).map((k) => [k, STATUS_LABEL[k]]));
-  const list = state.orders.filter((o) => !state.orderFilter || o.status === state.orderFilter);
+  const list = todayOrders.filter((o) => {
+    if (state.orderFilter && o.status !== state.orderFilter) return false;
+    if (state.orderFrom && new Date(o.createdAt).toISOString().slice(0, 10) < state.orderFrom) return false;
+    if (state.orderTo && new Date(o.createdAt).toISOString().slice(0, 10) > state.orderTo) return false;
+    /* Sau 12h PM: ẩn đơn đã hoàn thành/hủy */
+    if (afterNoon && isFinished(o)) return false;
+    return true;
+  });
+  const hasDateFilter = state.orderFrom || state.orderTo;
 
   return head('Đơn hàng', 'Đơn khách vừa đặt xuất hiện ngay tại đây — không cần tải lại trang.') +
     `<div class="panel">
@@ -352,6 +457,13 @@ function viewOrders() {
           return `<button class="btn sm ${state.orderFilter === k ? '' : 'ghost'}"
             onclick="setOrderFilter('${k}')">${label} (${n})</button>`;
         }).join('')}
+        <div class="daterange">
+          <label style="font-size:12px;color:var(--muted);white-space:nowrap">Từ ngày</label>
+          <input type="date" value="${esc(state.orderFrom)}" onchange="setOrderDate('from', this.value)">
+          <label style="font-size:12px;color:var(--muted);white-space:nowrap;margin-left:8px">đến ngày</label>
+          <input type="date" value="${esc(state.orderTo)}" onchange="setOrderDate('to', this.value)">
+          ${hasDateFilter ? `<button class="btn sm ghost" onclick="clearOrderDate()">Xoá lọc ngày</button>` : ''}
+        </div>
       </div>
       ${list.length ? `<div class="table-wrap"><table>
         <thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Sản phẩm</th><th>Tổng tiền</th>
@@ -363,10 +475,75 @@ function viewOrders() {
           <td><b>${money(o.totalAmount)}</b></td>
           <td>${fmtDate(o.createdAt)}</td>
           <td>${pill(o.status)}</td>
-          <td class="actions">${orderActions(o)}</td>
+          <td class="actions">${orderActions(o)} <button class="btn sm ghost" onclick="viewOrderDetail(${o.id})">Chi tiết</button></td>
         </tr>`).join('')}</tbody></table></div>`
-      : '<div class="empty">Không có đơn hàng nào.</div>'}
+      : '<div class="empty">Không có đơn hàng nào phù hợp.</div>'}
     </div>`;
+}
+
+async function viewOrderDetail(id) {
+  const order = state.orders.find((o) => o.id === id);
+  if (!order) {
+    try {
+      const o = await api('/admin/orders/' + id);
+      showOrderDetail(o);
+    } catch (ex) { toast(ex.message); }
+    return;
+  }
+  showOrderDetail(order);
+}
+
+function showOrderDetail(o) {
+  const items = (o.items || []).map((i) => `
+    <tr>
+      <td>${esc(i.productName)}</td>
+      <td class="muted">${esc(i.memory)}${i.color ? ' · ' + esc(i.color) : ''}</td>
+      <td style="text-align:right">${money(i.unitPrice)}</td>
+      <td style="text-align:right">${i.quantity}</td>
+      <td style="text-align:right"><b>${money(i.unitPrice * i.quantity)}</b></td>
+    </tr>`).join('');
+
+  const paymentLabel = {
+    cod: 'Thanh toán khi nhận hàng (COD)',
+    deposit: 'Đặt cọc 50% chuyển khoản',
+    bank: 'Chuyển khoản ngân hàng',
+    momo: 'Ví MoMo',
+    vnpay: 'VNPAY QR',
+    zalopay: 'ZaloPay',
+    card: 'Thẻ ATM / tín dụng Napas',
+    store: 'Nhận tại siêu thị'
+  }[o.paymentMethod] || o.paymentMethod;
+
+  $('dlgTitle').firstChild.textContent = 'Chi tiết đơn #' + esc(o.code);
+  $('dlgBody').innerHTML = `
+    <div class="field" style="margin-bottom:14px">
+      <div class="kv">
+        <div><span>Mã đơn</span><span class="mono"><b>#${esc(o.code)}</b></span></div>
+        <div><span>Ngày đặt</span><span>${fmtDate(o.createdAt)}</span></div>
+        <div><span>Khách hàng</span><span>${esc(o.customerName)}</span></div>
+        <div><span>Số điện thoại</span><span>${esc(o.customerPhone)}</span></div>
+        <div><span>Email</span><span>${esc(o.customerEmail || '—')}</span></div>
+        <div><span>Giao đến</span><span>${esc(o.shippingAddress || '—')}</span></div>
+        <div><span>Phương thức</span><span>${esc(paymentLabel)}</span></div>
+        <div><span>Trạng thái</span><span>${pill(o.status)}</span></div>
+        <div><span>Tổng thanh toán</span><span style="color:var(--red);font-weight:800">${money(o.totalAmount)}</span></div>
+      </div>
+    </div>
+    <div class="field" style="margin-bottom:10px">
+      <label style="display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">Sản phẩm trong đơn</label>
+      <table style="width:100;border-collapse:collapse">
+        <thead>
+          <tr><th style="text-align:left">Tên sản phẩm</th><th style="text-align:left">Biến thể</th>
+              <th style="text-align:right">Giá</th><th style="text-align:right">SL</th>
+              <th style="text-align:right">Thành tiền</th></tr>
+        </thead>
+        <tbody>${items}</tbody>
+      </table>
+    </div>
+    ${o.note ? `<div class="field" style="margin-bottom:10px"><label style="display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:6px">Ghi chú</label><div style="font-size:13px;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px">${esc(o.note)}</div></div>` : ''}
+  `;
+  $('dlgFoot').innerHTML = `<button class="btn ghost" onclick="closeDialog()">Đóng</button>`;
+  $('overlay').classList.add('open');
 }
 
 function orderActions(o) {
@@ -384,6 +561,18 @@ function setOrderFilter(k) {
   state.orderFilter = k;
   render();
 }
+
+function setOrderDate(field, value) {
+  state[field] = value;
+  render();
+}
+
+function clearOrderDate() {
+  state.orderFrom = '';
+  state.orderTo = '';
+  render();
+}
+
 
 async function changeStatus(id, status) {
   const order = state.orders.find((o) => o.id === id);
@@ -499,7 +688,12 @@ function openProductForm(id) {
   const p = id ? state.products.find((x) => x.id === id) : null;
   const opts = state.categories.map((c) =>
     `<option value="${c.id}" ${p && p.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  const specs = p ? JSON.stringify(p.specs || {}, null, 2) : '{\n  "screen": "",\n  "chip": "",\n  "battery": ""\n}';
+  let specsObj = {};
+  if (p && p.specs != null) {
+    try { specsObj = typeof p.specs === 'string' ? JSON.parse(p.specs) : p.specs; }
+    catch (_) { specsObj = {}; }
+  }
+  const specs = JSON.stringify(specsObj, null, 2) || '{\n  "screen": "",\n  "chip": "",\n  "battery": ""\n}';
 
   $('dlgTitle').firstChild.textContent = p ? 'Sửa sản phẩm' : 'Thêm sản phẩm';
   $('dlgBody').innerHTML = `
@@ -512,20 +706,35 @@ function openProductForm(id) {
         <select id="fCat">${opts}</select></div>
     </div>
     <div class="field"><label>Hình ảnh đại diện</label>
-      <input id="fImage" value="${esc(p ? p.image : 'images/ip17-den-1.jpg')}"></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input id="fImage" value="${esc(p ? p.image : 'images/ip17-den-1.jpg')}" style="flex:1;min-width:200px">
+        <label class="btn sm ghost img-file-btn" onclick="document.getElementById('fImageFile').click()" title="Chọn file ảnh từ máy">📁 Chọn file</label>
+        <input type="file" id="fImageFile" accept="image/*" style="display:none" onchange="handleFileSelectMain(event)">
+      </div>
+      <img id="fImagePreview" src="${esc(p ? p.image : 'images/ip17-den-1.jpg')}" style="margin-top:8px;max-width:170px;max-height:130px;border:1px solid var(--line);border-radius:6px;display:${(p && p.image) ? 'block' : 'none'}">
+    </div>
     <div class="field">
       <label>Biến thể (dung lượng × màu) *</label>
       <div id="variantRows"></div>
       <button type="button" class="btn sm ghost" style="margin-top:8px" onclick="addVariantRow()">
         + Thêm biến thể</button>
     </div>
-    <div class="field"><label>Thông số kỹ thuật (JSON)</label>
+    <div class="field"><label>Thông số kỹ thuật</label>
       <textarea id="fSpecs">${esc(specs)}</textarea></div>`;
 
-  /* Nạp sẵn các biến thể hiện có */
+  /* Nạp sẵn các biến thể hiện */
   variantDraft = p && p.variants && p.variants.length
-    ? p.variants.map((v) => ({ ...v }))
-    : [{ memory: '128GB', color: '', price: 0, salePrice: 0, stock: 0 }];
+    ? p.variants.map((v) => {
+        let imgs = [];
+        try {
+          if (v.image) {
+            const parsed = JSON.parse(v.image);
+            imgs = Array.isArray(parsed) ? parsed.map(String) : [String(v.image)];
+          }
+        } catch (_) { imgs = v.image ? [String(v.image)] : []; }
+        return { ...v, images: imgs };
+      })
+    : [{ memory: '128GB', color: '', price: 0, salePrice: 0, stock: 0, images: [] }];
   renderVariantRows();
 
   $('dlgFoot').innerHTML =
@@ -542,16 +751,101 @@ function renderVariantRows() {
   if (!box) return;
   box.innerHTML = variantDraft.map((v, i) => `
     <div class="variant-row">
-      <input placeholder="Dung lượng" value="${esc(v.memory)}" oninput="variantDraft[${i}].memory=this.value">
-      <input placeholder="Màu" value="${esc(v.color)}" oninput="variantDraft[${i}].color=this.value">
-      <input type="number" min="0" placeholder="Giá bán" value="${v.salePrice || ''}"
-        oninput="variantDraft[${i}].salePrice=Number(this.value)">
-      <input type="number" min="0" placeholder="Giá gốc" value="${v.price || ''}"
-        oninput="variantDraft[${i}].price=Number(this.value)">
-      <input type="number" min="0" placeholder="Tồn" value="${v.stock || 0}"
-        oninput="variantDraft[${i}].stock=Number(this.value)">
-      <button type="button" class="btn sm danger" onclick="removeVariantRow(${i})">×</button>
+      <!-- Hàng 1: Dung lượng, Màu, Ảnh -->
+      <div class="variant-row-top">
+        <input placeholder="Dung lượng" value="${esc(v.memory)}" oninput="variantDraft[${i}].memory=this.value">
+        <input placeholder="Màu" value="${esc(v.color)}" oninput="variantDraft[${i}].color=this.value">
+        <div class="variant-images">
+          <div class="image-list" id="imgList-${i}" data-i="${i}">
+            ${renderImageInputs(i, v.images || [])}
+          </div>
+          <button type="button" class="btn sm ghost img-add" onclick="addImage(${i})">+ Thêm ảnh</button>
+        </div>
+      </div>
+      <!-- Hàng 2: Giá bán, Giá gốc, Tồn, Xoá -->
+      <div class="variant-row-bottom">
+        <input type="number" min="0" placeholder="Giá bán" value="${v.salePrice || ''}"
+          oninput="variantDraft[${i}].salePrice=Number(this.value)">
+        <input type="number" min="0" placeholder="Giá gốc" value="${v.price || ''}"
+          oninput="variantDraft[${i}].price=Number(this.value)">
+        <input type="number" min="0" placeholder="Tồn" value="${v.stock || 0}"
+          oninput="variantDraft[${i}].stock=Number(this.value)">
+        <button type="button" class="btn sm danger" onclick="removeVariantRow(${i})">×</button>
+      </div>
     </div>`).join('');
+}
+
+/* Vẽ các ô input ảnh của một biến thể (chỉ dùng khi khởi tạo form) */
+function renderImageInputs(variantIdx, imgs) {
+  return imgs.map((img, j) => `
+    <div class="image-item">
+      <input data-i="${variantIdx}" data-j="${j}" placeholder="URL ảnh" value="${esc(img)}" oninput="variantDraft[${variantIdx}].images[${j}]=this.value">
+      <label class="btn sm ghost img-file-btn" onclick="document.getElementById('fileImg-${variantIdx}-${j}').click()" title="Chọn file ảnh từ máy">📁</label>
+      <input type="file" id="fileImg-${variantIdx}-${j}" accept="image/*" style="display:none" onchange="handleFileSelect(event, ${variantIdx}, ${j})">
+      <button type="button" class="btn sm danger" onclick="removeImage(${variantIdx},${j})" title="Xoá ảnh">×</button>
+    </div>`).join('');
+}
+
+/* Thêm một ô ảnh vào cuối danh sách của biến thể, focus ngay vào ô mới */
+function addImage(variantIdx) {
+  if (!variantDraft[variantIdx].images) variantDraft[variantIdx].images = [];
+  variantDraft[variantIdx].images.push('');
+  const list = document.getElementById(`imgList-${variantIdx}`);
+  if (!list) return;
+  const j = variantDraft[variantIdx].images.length - 1;
+  const div = document.createElement('div');
+  div.className = 'image-item';
+  div.innerHTML = `
+    <input data-i="${variantIdx}" data-j="${j}" placeholder="URL ảnh" value="" oninput="variantDraft[${variantIdx}].images[${j}]=this.value">
+    <label class="btn sm ghost img-file-btn" onclick="document.getElementById('fileImg-${variantIdx}-${j}').click()" title="Chọn file ảnh từ máy">📁</label>
+    <input type="file" id="fileImg-${variantIdx}-${j}" accept="image/*" style="display:none" onchange="handleFileSelect(event, ${variantIdx}, ${j})">
+    <button type="button" class="btn sm danger" onclick="removeImage(${variantIdx},${j})" title="Xoá ảnh">×</button>`;
+  list.appendChild(div);
+  const input = div.querySelector('input');
+  if (input) input.focus();
+}
+
+/* Xoá một ô ảnh và vẽ lại toàn bộ danh sách ảnh của biến thể */
+function removeImage(variantIdx, imgIdx) {
+  variantDraft[variantIdx].images.splice(imgIdx, 1);
+  renderVariantRows();
+}
+
+/* Chọn file ảnh từ máy (biến thể): đọc bằng FileReader, điền base64 vào ô ảnh tương ứng và hiển thị preview */
+function handleFileSelect(event, variantIdx, imgIdx) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    if (!variantDraft[variantIdx].images) variantDraft[variantIdx].images = [];
+    variantDraft[variantIdx].images[imgIdx] = e.target.result;
+    renderVariantRows();
+    showToast('Đã chọn ảnh từ máy.');
+  };
+  reader.onerror = () => showToast('Đọc file ảnh thất bại.');
+  reader.readAsDataURL(file);
+}
+
+/* Chọn file ảnh đại diện: đọc bằng FileReader, điền base64 vào ô fImage và hiển thị preview */
+function handleFileSelectMain(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const inp = document.getElementById('fImage');
+    if (inp) inp.value = e.target.result;
+    const prev = document.getElementById('fImagePreview');
+    if (prev) { prev.src = e.target.result; prev.style.display = 'block'; }
+    showToast('Đã chọn ảnh đại diện từ máy.');
+  };
+  reader.onerror = () => showToast('Đọc file ảnh thất bại.');
+  reader.readAsDataURL(file);
+}
+
+function makeImageOnInput(variantIdx, idx) {
+  return function (e) {
+    variantDraft[variantIdx].images[idx] = e.target.value;
+  };
 }
 
 function addVariantRow() {
@@ -585,7 +879,9 @@ async function saveProduct(id) {
       price: Number(v.price) || Number(v.salePrice) || 0,
       salePrice: Number(v.salePrice) || Number(v.price) || 0,
       stock: Number(v.stock) || 0,
-      image: v.image || ''
+      image: (v.images || []).filter(Boolean).length
+        ? JSON.stringify(v.images.filter(Boolean))
+        : null
     }))
   };
   if (!body.name || !body.brand) return toast('Vui lòng nhập tên và thương hiệu.');
@@ -678,6 +974,208 @@ async function toggleCustomer(id, current) {
     if (i >= 0) state.customers[i] = updated;
     toast(`Đã ${verb} tài khoản ${updated.fullName}.`);
     render();
+  } catch (ex) { toast(ex.message); }
+}
+
+/* ------------------------------ Hỗ trợ trực tuyến ------------------------------ */
+function viewSupport() {
+  return head('Hỗ trợ trực tuyến', 'Nhắn tin trực tiếp với khách hàng. Tin nhắn được lưu lại trong CSDL.') +
+    `<div class="sp-layout">
+      <div class="sp-list">
+        <div class="sp-search">
+          <input type="search" placeholder="Tìm theo tên / email / số điện thoại"
+                 value="${esc(state.support.q)}"
+                 oninput="state.support.q=this.value;refreshSupportList()">
+        </div>
+        <div class="sp-convs" id="spConvs">${supportConvList()}</div>
+      </div>
+      <div class="sp-chat" id="spChat">${supportChatPane()}</div>
+    </div>`;
+}
+
+function supportConvList() {
+  const q = (state.support.q || '').trim().toLowerCase();
+  const list = state.support.conversations.filter((c) => !q ||
+    String(c.customerName || '').toLowerCase().includes(q) ||
+    String(c.customerEmail || '').toLowerCase().includes(q) ||
+    String(c.customerPhone || '').includes(q));
+
+  if (!list.length) return '<div class="sp-empty">Chưa có hội thoại nào.</div>';
+
+  return list.map((c) => {
+    const unread = c.unreadForAdmin > 0;
+    const initial = String(c.customerName || '?').trim().charAt(0).toUpperCase();
+    const preview = c.lastMessage
+      ? (c.lastSender === 'admin' ? 'Bạn: ' : '') + c.lastMessage
+      : 'Chưa có tin nhắn';
+    return `<div class="sp-conv ${unread ? 'unread' : ''} ${c.id === state.support.activeId ? 'active' : ''}"
+                 onclick="openSupportConv(${c.id})">
+      <div class="av">${esc(initial)}</div>
+      <div class="meta">
+        <b>${esc(c.customerName || 'Khách #' + c.userId)}</b>
+        <small>${esc(preview)}</small>
+      </div>
+      <div class="rt">
+        ${c.lastMessageAt ? esc(fmtDate(c.lastMessageAt)) : ''}
+        ${unread ? `<div class="dot">${c.unreadForAdmin}</div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderSupportList() {
+  const el = $('spConvs');
+  if (el) el.innerHTML = supportConvList();
+}
+
+function supportChatPane() {
+  const conv = state.support.conversations.find((c) => c.id === state.support.activeId);
+  if (!conv) {
+    return `<div class="sp-empty" style="margin:auto"><b>Chọn một hội thoại</b>
+      Tin nhắn của khách từ website sẽ xuất hiện ở cột bên trái.</div>`;
+  }
+
+  const statusPill = conv.status === 'open'
+    ? '<span class="pill approved">Đang mở</span>'
+    : '<span class="pill rejected">Đã đóng</span>';
+
+  return `<div class="sp-chat-head">
+      <div class="who">
+        <b>${esc(conv.customerName || 'Khách #' + conv.userId)}</b>
+        <small>${esc(conv.customerPhone || '')}${conv.customerEmail ? ' · ' + esc(conv.customerEmail) : ''}</small>
+      </div>
+      ${statusPill}
+      <div class="sp-actions">
+        <button class="btn sm ghost" onclick="toggleSupportStatus(${conv.id},'${conv.status}')">
+          ${conv.status === 'open' ? 'Đóng hội thoại' : 'Mở lại'}
+        </button>
+      </div>
+    </div>
+    <div class="sp-body" id="spBody">${supportMessages()}</div>
+    <div class="sp-foot">
+      <textarea id="spInput" rows="1" placeholder="Nhập trả lời cho khách… (Enter để gửi)"></textarea>
+      <button class="btn" type="button" onclick="sendSupportReply()">Gửi</button>
+    </div>`;
+}
+
+function supportMessages() {
+  const msgs = state.support.messages || [];
+  if (!msgs.length) {
+    return '<div class="sp-empty" style="margin:auto">Chưa có tin nhắn. Hãy gửi lời chào để bắt đầu.</div>';
+  }
+  return msgs.map((m) => {
+    const mine = m.senderKind === 'admin';
+    return `<div class="sp-msg ${mine ? 'admin' : 'user'}">
+      ${mine ? '' : `<span class="w">${esc(m.senderName || 'Khách hàng')}</span>`}
+      ${esc(m.body)}
+      <span class="m">${fmtDate(m.createdAt)}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderSupportMessages() {
+  const body = $('spBody');
+  if (!body) return;
+  body.innerHTML = supportMessages();
+  body.scrollTop = body.scrollHeight;
+}
+
+async function refreshSupportList() {
+  try {
+    const list = await api('/admin/support/conversations?q=' + encodeURIComponent(state.support.q || ''));
+    state.support.conversations = list;
+    state.support.unread = list.reduce((s, c) => s + (c.unreadForAdmin || 0), 0);
+    renderSupportBadge();
+    renderSupportList();
+  } catch (_) { /* im lặng */ }
+}
+
+async function openSupportConv(id) {
+  state.support.activeId = id;
+  renderSupportList();
+  /* Vẽ khung chat trước, sau đó nạp tin nhắn */
+  const chat = $('spChat');
+  if (chat) chat.innerHTML = supportChatPane();
+  bindSupportInput();
+  try {
+    const conv = await api('/admin/support/conversations/' + id);
+    if (state.support.activeId !== id) return; // người dùng đã chuyển hội thoại khác
+    state.support.messages = conv.messages || [];
+    upsertConversation(conv);
+    renderSupportList();
+    renderSupportMessages();
+    if (conv.unreadForAdmin > 0) await markSupportRead(id);
+  } catch (ex) {
+    toast(ex.message);
+  }
+}
+
+async function markSupportRead(id) {
+  try {
+    const conv = await api('/admin/support/conversations/' + id + '/read', { method: 'POST' });
+    const i = state.support.conversations.findIndex((c) => c.id === id);
+    if (i >= 0) state.support.conversations[i] = conv;
+    state.support.unread = state.support.conversations.reduce((s, c) => s + (c.unreadForAdmin || 0), 0);
+    renderSupportBadge();
+    renderSupportList();
+  } catch (_) { /* im lặng */ }
+}
+
+function upsertConversation(conv) {
+  const i = state.support.conversations.findIndex((c) => c.id === conv.id);
+  if (i >= 0) state.support.conversations[i] = Object.assign({}, state.support.conversations[i], conv);
+  else state.support.conversations.unshift(conv);
+  state.support.unread = state.support.conversations.reduce((s, c) => s + (c.unreadForAdmin || 0), 0);
+}
+
+function bindSupportInput() {
+  const input = $('spInput');
+  if (!input || input.dataset.bound) return;
+  input.dataset.bound = '1';
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendSupportReply(); }
+  });
+  input.addEventListener('input', () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 110) + 'px';
+  });
+  setTimeout(() => input.focus(), 30);
+}
+
+async function sendSupportReply() {
+  const input = $('spInput');
+  const id = state.support.activeId;
+  if (!input || !id) return;
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  input.style.height = 'auto';
+  try {
+    const msg = await api('/admin/support/conversations/' + id + '/messages', {
+      method: 'POST', body: { body: text }
+    });
+    if (!state.support.messages.some((m) => m.id === msg.id)) {
+      state.support.messages.push(msg);
+      renderSupportMessages();
+    }
+    refreshSupportList();
+  } catch (ex) {
+    toast(ex.message);
+    input.value = text;
+  }
+}
+
+async function toggleSupportStatus(id, current) {
+  const next = current === 'open' ? 'closed' : 'open';
+  try {
+    const conv = await api('/admin/support/conversations/' + id + '/status', {
+      method: 'PUT', body: { status: next }
+    });
+    upsertConversation(conv);
+    renderSupportList();
+    const chat = $('spChat');
+    if (chat) { chat.innerHTML = supportChatPane(); bindSupportInput(); }
+    toast(next === 'closed' ? 'Đã đóng hội thoại.' : 'Đã mở lại hội thoại.');
   } catch (ex) { toast(ex.message); }
 }
 
