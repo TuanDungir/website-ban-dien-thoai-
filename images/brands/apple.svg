@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 48" aria-label="iPhone">
+  <defs>
+    <linearGradient id="appleGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#000000;stop-opacity:1"/>
+      <stop offset="100%" style="stop-color:#333333;stop-opacity:1"/>
+    </linearGradient>
+  </defs>
+  <path d="M70 11c-3.5 0-6.3 2.8-6.3 6.3s2.8 6.3 6.3 6.3 6.3-2.8 6.3-6.3-2.8-6.3-6.3-6.3zM70 16c-1.5 0-2.7 1.2-2.7 2.7v0c0 1.5 1.2 2.7 2.7 2.7s2.7-1.2 2.7-2.7v0c0-1.5-1.2-2.7-2.7-2.7z" fill="url(#appleGrad)"/>
+</svg>

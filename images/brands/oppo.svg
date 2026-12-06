@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 48" aria-label="OPPO">
+  <defs>
+    <linearGradient id="oppoGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#e6213e;stop-opacity:1"/>
+      <stop offset="100%" style="stop-color:#c11c34;stop-opacity:1"/>
+    </linearGradient>
+  </defs>
+  <text x="50%" y="52%" font-family="Arial,Helvetica,sans-serif" font-weight="900" font-size="26" fill="url(#oppoGrad)" text-anchor="middle" dominant-baseline="middle" letter-spacing="-1">OPPO</text>
+</svg>
