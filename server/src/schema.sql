@@ -190,3 +190,85 @@ CREATE TABLE IF NOT EXISTS order_status_history (
     FOREIGN KEY (order_id) REFERENCES orders(id)
     ON UPDATE CASCADE ON DELETE CASCADE
 );
+
+-- ---------------------------------------------------------------------
+-- 8. SUPPORT_CONVERSATIONS — hội thoại hỗ trợ khách <-> admin
+--    Mỗi khách có tối đa MỘT hội thoại đang mở (partial unique index bên dưới).
+--    unread_for_admin / unread_for_user: đếm số tin chưa đọc của mỗi bên,
+--    dùng để hiện badge trên nút chat của website khách và menu Admin.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS support_conversations (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          INTEGER NOT NULL,
+  status           TEXT    NOT NULL DEFAULT 'open'
+                   CHECK (status IN ('open', 'closed')),
+  last_message     TEXT    NOT NULL DEFAULT '',
+  last_sender      TEXT    NOT NULL DEFAULT '',   -- 'user' | 'admin'
+  last_message_at  TEXT,
+  unread_for_admin INTEGER NOT NULL DEFAULT 0 CHECK (unread_for_admin >= 0),
+  unread_for_user  INTEGER NOT NULL DEFAULT 0 CHECK (unread_for_user >= 0),
+  created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+  updated_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+
+  CONSTRAINT fk_support_conv_user
+    FOREIGN KEY (user_id) REFERENCES users(id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_support_conv_user   ON support_conversations(user_id);
+CREATE INDEX IF NOT EXISTS idx_support_conv_status ON support_conversations(status);
+CREATE INDEX IF NOT EXISTS idx_support_conv_last   ON support_conversations(last_message_at);
+/* Mỗi khách chỉ có một hội thoại mở -> đảm bảo ở tầng CSDL */
+CREATE UNIQUE INDEX IF NOT EXISTS uq_support_conv_open
+  ON support_conversations(user_id) WHERE status = 'open';
+
+-- ---------------------------------------------------------------------
+-- 9. SUPPORT_MESSAGES — từng tin nhắn trong hội thoại
+--    sender_name là snapshot: admin đổi tên sau này không làm sai lịch sử.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS support_messages (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id INTEGER NOT NULL,
+  sender_kind     TEXT    NOT NULL CHECK (sender_kind IN ('user', 'admin')),
+  sender_id       INTEGER,
+  sender_name     TEXT    NOT NULL DEFAULT '',
+  body            TEXT    NOT NULL,
+  created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+
+  CONSTRAINT fk_support_msg_conv
+    FOREIGN KEY (conversation_id) REFERENCES support_conversations(id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_support_msg_conv ON support_messages(conversation_id, id);
+
+-- ---------------------------------------------------------------------
+-- 7b. USER_ADDRESSES — sổ địa chỉ nhận hàng của từng khách
+--     Mỗi khách lưu được nhiều địa chỉ; đúng MỘT địa chỉ is_default = 1.
+--     Tách khỏi cột users.address (cột đó giữ địa chỉ mặc định dạng text
+--     để trang Quản lý khách hàng của Admin hiển thị nhanh).
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_addresses (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL,
+  name        TEXT    NOT NULL DEFAULT '',
+  phone       TEXT    NOT NULL DEFAULT '',
+  province    TEXT    NOT NULL DEFAULT '',
+  ward        TEXT    NOT NULL DEFAULT '',
+  street      TEXT    NOT NULL DEFAULT '',
+  note        TEXT    NOT NULL DEFAULT '',
+  lat         REAL,
+  lon         REAL,
+  is_default  INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+  created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+
+  CONSTRAINT fk_user_addresses_user
+    FOREIGN KEY (user_id) REFERENCES users(id)
+    ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_addresses_user ON user_addresses(user_id);
+/* Mỗi khách chỉ có tối đa một địa chỉ mặc định -> chặn ở tầng CSDL */
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_addresses_default
+  ON user_addresses(user_id) WHERE is_default = 1;

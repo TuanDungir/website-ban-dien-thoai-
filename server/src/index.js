@@ -12,13 +12,16 @@ const { Server } = require('socket.io');
 const config = require('./config');
 const bus = require('./events');
 const routes = require('./routes');
-const { verifyToken } = require('./auth');
+const { verifyToken } = require('./auth-server');
 const { ApiError } = require('./middleware');
 const { all } = require('./db');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+/* Giới hạn body JSON. Mặc định 1MB quá nhỏ khi client gửi ảnh dưới dạng base64
+   (xem admin-pro.js: FileReader.readAsDataURL -> base64 làm tăng ~33% dung lượng).
+   Tăng lên 20MB để cho phép lưu sản phẩm kèm vài ảnh từ máy. */
+app.use(express.json({ limit: '20mb' }));
 
 /* Log request ngắn gọn để dễ demo luồng đồng bộ trên lớp */
 app.use((req, _res, next) => {
@@ -41,6 +44,9 @@ app.use((err, _req, res, _next) => {
   }
   if (err && err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'bad_json', message: 'Body JSON không hợp lệ.' } });
+  }
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    return res.status(413).json({ error: { code: 'payload_too_large', message: 'Dữ liệu gửi lên quá lớn (kèm ảnh base64). Vui lòng chọn ảnh nhỏ hơn hoặc ít ảnh hơn.' } });
   }
   console.error('[UNHANDLED]', err);
   res.status(500).json({ error: { code: 'server_error', message: 'Lỗi máy chủ.' } });
@@ -71,12 +77,14 @@ io.on('connection', (socket) => {
   }
 
   if (auth && auth.kind === 'admin') {
-    /* Admin vào room theo quyền: dashboard, orders, products, customers */
+    /* Admin vào room theo quyền: dashboard, orders, products, customers
+       'support' là room hỗ trợ trực tuyến — mọi vai trò đều nhận được tin nhắn
+       khách để không ai phải trực chat một mình. */
     const perms = {
-      superadmin: ['dashboard', 'orders', 'products', 'customers'],
-      orders: ['dashboard', 'orders', 'customers'],
-      catalog: ['dashboard', 'products']
-    }[auth.role] || ['dashboard'];
+      superadmin: ['dashboard', 'orders', 'products', 'customers', 'support'],
+      orders: ['dashboard', 'orders', 'customers', 'support'],
+      catalog: ['dashboard', 'products', 'support']
+    }[auth.role] || ['dashboard', 'support'];
     perms.forEach((p) => rooms.push(bus.roleRoom(p)));
   }
 

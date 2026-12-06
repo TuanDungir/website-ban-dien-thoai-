@@ -4,6 +4,7 @@
 const express = require('express');
 const svc = require('./services');
 const { ApiError, requireUser, requireAdmin } = require('./middleware');
+const { verifyToken, signToken } = require('./auth-server');
 
 const router = express.Router();
 
@@ -33,16 +34,46 @@ router.get('/products/:id', (req, res) => {
   res.json({ data: svc.getProduct(req.params.id) });
 });
 
+/* ------------------------------ Sổ địa chỉ nhận hàng ------------------------------ */
+/* Lưu hẳn vào CSDL theo tài khoản. Nghiệp vụ ở address-service.js
+   để không đụng vào services.js (sản phẩm / đơn hàng). */
+const addrSvc = require('./address-service');
+
+/* GET /api/addresses — sổ địa chỉ của khách đang đăng nhập */
+router.get('/addresses', requireUser, (req, res) => {
+  res.json({ data: addrSvc.listAddresses(req.user.id) });
+});
+
+/* POST /api/addresses — thêm địa chỉ mới (địa chỉ đầu tiên tự thành mặc định) */
+router.post('/addresses', requireUser, (req, res) => {
+  res.status(201).json({ data: addrSvc.createAddress(req.user.id, req.body || {}) });
+});
+
+/* PUT /api/addresses/:id — sửa địa chỉ có sẵn */
+router.put('/addresses/:id', requireUser, (req, res) => {
+  res.json({ data: addrSvc.updateAddress(req.user.id, req.params.id, req.body || {}) });
+});
+
+/* DELETE /api/addresses/:id — xoá địa chỉ khỏi sổ */
+router.delete('/addresses/:id', requireUser, (req, res) => {
+  res.json({ data: addrSvc.deleteAddress(req.user.id, req.params.id) });
+});
+
+/* PUT /api/addresses/:id/default — đặt làm địa chỉ mặc định */
+router.put('/addresses/:id/default', requireUser, (req, res) => {
+  res.json({ data: addrSvc.setDefaultAddress(req.user.id, req.params.id) });
+});
+
 /* ------------------------------ Tài khoản khách ------------------------------ */
 router.post('/auth/register', (req, res) => {
   const user = svc.registerUser(req.body || {});
-  const token = require('./auth').signToken({ sub: user.id, kind: 'user' });
+  const token = require('./auth-server').signToken({ sub: user.id, kind: 'user' });
   res.status(201).json({ data: { user, token } });
 });
 
 router.post('/auth/login', (req, res) => {
   const { user } = svc.loginUser(req.body || {});
-  const token = require('./auth').signToken({ sub: user.id, kind: 'user' });
+  const token = require('./auth-server').signToken({ sub: user.id, kind: 'user' });
   res.json({ data: { user, token } });
 });
 
@@ -60,7 +91,7 @@ router.put('/me', requireUser, (req, res) => {
 /* ------------------------------ Đăng nhập quản trị ------------------------------ */
 router.post('/admin/login', (req, res) => {
   const { admin } = svc.loginAdmin(req.body || {});
-  const token = require('./auth').signToken({ sub: admin.id, kind: 'admin', role: admin.role });
+  const token = require('./auth-server').signToken({ sub: admin.id, kind: 'admin', role: admin.role });
   res.json({ data: { admin, token } });
 });
 
@@ -140,6 +171,20 @@ router.get('/orders/:id', requireUser, (req, res) => {
   res.json({ data: order });
 });
 
+/* PUT /api/orders/:code/cancel  body: { reason }
+   Khách tự huỷ đơn của mình khi đơn còn "Chờ duyệt".
+   Nhận MÃ đơn (khách chỉ thấy mã) chứ không phải id số; backend tự kiểm tra
+   đơn có thuộc khách này không và hoàn kho đúng một lần. */
+router.put('/orders/:code/cancel', requireUser, (req, res) => {
+  const body = req.body || {};
+  res.json({ data: svc.cancelOrderByUser(req.user.id, req.params.code, body.reason) });
+});
+
+/* GET /api/orders/code/:code — tra đơn theo mã (dùng cho trang chi tiết) */
+router.get('/orders/code/:code', requireUser, (req, res) => {
+  res.json({ data: svc.getOrderByCode(req.params.code, req.user.id) });
+});
+
 /* GET /api/admin/orders?status=pending — hàng đợi của Admin */
 router.get('/admin/orders', requireAdmin(['superadmin', 'orders']), (req, res) => {
   res.json({
@@ -164,6 +209,62 @@ router.put('/admin/orders/:id/status', requireAdmin(['superadmin', 'orders']), (
     note: body.note
   });
   res.json({ data: order });
+});
+
+/* ------------------------------ Hỗ trợ trực tuyến ------------------------------ */
+/* Chat khách <-> admin. Nghiệp vụ nằm ở support-service.js để không đụng
+   vào services.js (sản phẩm / đơn hàng) đang chạy ổn định. */
+const support = require('./support-service');
+
+/* --- Phía khách (cần đăng nhập) --- */
+router.get('/support/me', requireUser, (req, res) => {
+  res.json({ data: support.getMyConversation(req.user.id) });
+});
+
+/* Chỉ đọc badge — KHÔNG tạo hội thoại (xem support-widget.js) */
+router.get('/support/me/unread', requireUser, (req, res) => {
+  res.json({ data: support.getMyUnread(req.user.id) });
+});
+
+router.post('/support/me/messages', requireUser, (req, res) => {
+  res.status(201).json({ data: support.sendUserMessage(req.user.id, (req.body || {}).body) });
+});
+
+router.post('/support/me/read', requireUser, (req, res) => {
+  res.json({ data: support.markReadByUser(req.user.id) });
+});
+
+/* --- Phía admin --- */
+router.get('/admin/support/conversations', requireAdmin(['superadmin', 'orders', 'catalog']), (req, res) => {
+  res.json({
+    data: support.listConversationsForAdmin({
+      status: req.query.status || '',
+      q: req.query.q || ''
+    }),
+    summary: support.supportUnreadSummary()
+  });
+});
+
+router.get('/admin/support/unread', requireAdmin(['superadmin', 'orders', 'catalog']), (_req, res) => {
+  res.json({ data: support.supportUnreadSummary() });
+});
+
+router.get('/admin/support/conversations/:id', requireAdmin(['superadmin', 'orders', 'catalog']), (req, res) => {
+  res.json({ data: support.getConversationForAdmin(req.params.id) });
+});
+
+router.post('/admin/support/conversations/:id/messages', requireAdmin(['superadmin', 'orders', 'catalog']), (req, res) => {
+  res.status(201).json({
+    data: support.sendAdminMessage(req.admin.id, req.params.id, (req.body || {}).body)
+  });
+});
+
+router.post('/admin/support/conversations/:id/read', requireAdmin(['superadmin', 'orders', 'catalog']), (req, res) => {
+  res.json({ data: support.markReadByAdmin(req.params.id) });
+});
+
+router.put('/admin/support/conversations/:id/status', requireAdmin(['superadmin', 'orders', 'catalog']), (req, res) => {
+  res.json({ data: support.setConversationStatus(req.params.id, (req.body || {}).status) });
 });
 
 module.exports = router;

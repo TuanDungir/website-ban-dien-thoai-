@@ -1,6 +1,6 @@
 /* Middleware xác thực + phân quyền.
    Nguyên tắc: phân quyền kiểm tra ở BACKEND, không chỉ ẩn nút trên giao diện. */
-const { verifyToken } = require('./auth');
+const { verifyToken } = require('./auth-server');
 const { get } = require('./db');
 
 class ApiError extends Error {

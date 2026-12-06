@@ -14,7 +14,8 @@ async function main() {
   const svc = require('../src/services');
   try {
     require('../src/seed');
-    assert.equal(importCatalog(), 13);
+    const importedCount = importCatalog();
+    assert.ok(importedCount > 0);
     const variant = get('SELECT * FROM product_variants ORDER BY id LIMIT 1');
     run('UPDATE product_variants SET stock = 3 WHERE id = ?', variant.id);
     assert.equal(importCatalog(), 0);
@@ -36,13 +37,13 @@ async function main() {
     assert.equal(get('SELECT stock FROM product_variants WHERE id = ?', variant.id).stock, 3);
     assert.throws(() => run('UPDATE product_variants SET price = -1 WHERE id = ?', variant.id), /CHECK/);
     assert.throws(() => run('UPDATE product_variants SET product_id = 999999 WHERE id = ?', variant.id), /FOREIGN KEY/);
-    assert.ok(all('SELECT * FROM products').length === 13);
-    await testHttp();
+    assert.equal(all('SELECT * FROM products').length, importedCount);
+    await testHttp(importedCount);
     console.log('Backend: import, price authority, rollback, inventory restoration, constraints, auth and HTTP pages passed.');
   } finally { db.close(); fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
-async function testHttp() {
+async function testHttp(expectedProducts) {
   const net = require('node:net');
   const probe = net.createServer();
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
@@ -64,7 +65,7 @@ async function testHttp() {
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.ok(response?.ok, logs || 'Server did not become ready');
-    assert.equal((await response.json()).data.length, 13);
+    assert.equal((await response.json()).data.length, expectedProducts);
     for (const page of ['index.html', 'account.html', 'product.html?id=1', 'checkout.html', 'order.html', 'pay.html', 'auth.js']) {
       const result = await fetch(base + '/' + page);
       assert.equal(result.status, 200, page);

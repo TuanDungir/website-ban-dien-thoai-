@@ -8,7 +8,7 @@
    Chạy: npm run seed  (an toàn, chạy nhiều lần không mất dữ liệu) */
 
 const { run, get, all } = require('./db');
-const { hashPassword } = require('./auth');
+const { hashPassword } = require('./auth-server');
 
 const now = new Date().toISOString();
 

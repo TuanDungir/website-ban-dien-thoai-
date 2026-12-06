@@ -1,4 +1,4 @@
-/* Lớp nghiệp vụ DÙNG CHUNG cho cả Client và Admin.
+﻿/* Lớp nghiệp vụ DÙNG CHUNG cho cả Client và Admin.
    Đây là nơi duy nhất thay đổi dữ liệu: REST API và Socket.IO đều gọi vào đây,
    nên hai phân hệ luôn nhìn thấy cùng một trạng thái.
 
@@ -9,7 +9,7 @@
 
 const { tx, all, get, run, nowIso } = require('./db');
 const { ApiError } = require('./middleware');
-const { hashPassword, verifyPassword } = require('./auth');
+const { hashPassword, verifyPassword } = require('./auth-server');
 const bus = require('./events');
 
 const ORDER_STATUSES = ['pending', 'approved', 'shipping', 'delivered', 'rejected'];
@@ -276,7 +276,7 @@ function createProduct(body) {
     throw new ApiError(400, 'Danh mục không tồn tại.', 'validation');
   }
 
-  const image = str(body.image, 'Hình ảnh', { max: 500, required: false });
+  const image = str(body.image, 'Hình ảnh', { max: 10_000_000, required: false });
   const specs = body.specs == null ? '{}' : (typeof body.specs === 'string'
     ? body.specs : JSON.stringify(body.specs));
   try { JSON.parse(specs); } catch (_) {
@@ -306,7 +306,7 @@ function createProduct(body) {
       price,
       sale_price: salePrice,
       stock: int(v.stock, `Tồn kho biến thể ${i + 1}`, { min: 0 }),
-      image: str(v.image, `Ảnh biến thể ${i + 1}`, { max: 500, required: false })
+      image: str(v.image, `Ảnh biến thể ${i + 1}`, { max: 10_000_000, required: false })
     };
   });
 
@@ -350,7 +350,7 @@ function updateProduct(id, body) {
     }
     fields.category_id = cid;
   }
-  if (body.image !== undefined) fields.image = str(body.image, 'Hình ảnh', { max: 500, required: false });
+  if (body.image !== undefined) fields.image = str(body.image, 'Hình ảnh', { max: 10_000_000, required: false });
   if (body.specs !== undefined) {
     const specs = typeof body.specs === 'string' ? body.specs : JSON.stringify(body.specs);
     try { JSON.parse(specs); } catch (_) {
@@ -400,7 +400,7 @@ function updateProduct(id, body) {
             v.color == null ? null : String(v.color).slice(0, 60),
             nextPrice, nextSale,
             v.stock == null ? null : int(v.stock, 'Tồn kho', { min: 0 }),
-            v.image == null ? null : String(v.image).slice(0, 500),
+            v.image == null ? null : String(v.image),
             v.status == null ? null : String(v.status),
             v.id
           );
@@ -419,7 +419,7 @@ function updateProduct(id, body) {
             str(v.memory, 'Dung lượng', { max: 40 }),
             str(v.color, 'Màu', { max: 60, required: false }),
             price, salePrice, int(v.stock, 'Tồn kho', { min: 0 }),
-            str(v.image, 'Ảnh', { max: 500, required: false })
+            str(v.image, 'Ảnh', { max: 10_000_000, required: false })
           );
         }
       }
@@ -522,6 +522,46 @@ function listOrders({ status = '', userId = null, q = '', limit = 200 } = {}) {
       LIMIT ?`,
     ...params, Number(limit)
   ).map((r) => toOrder(r, orderItems(r.id)));
+}
+
+/* Tìm đơn theo MÃ (khách nhìn thấy mã, không phải id số). */
+function getOrderByCode(code, userId) {
+  const params = [String(code)];
+  let where = 'o.code = ?';
+  if (userId != null) { where += ' AND o.user_id = ?'; params.push(userId); }
+  const row = get(
+    `SELECT o.*, u.full_name AS customer_name, u.phone AS customer_phone, u.email AS customer_email
+       FROM orders o JOIN users u ON u.id = o.user_id
+      WHERE ${where}`, ...params
+  );
+  if (!row) throw new ApiError(404, 'Không tìm thấy đơn hàng.', 'not_found');
+  return toOrder(row, orderItems(row.id));
+}
+
+/**
+ * KHÁCH tự huỷ đơn của mình.
+ * Chỉ cho huỷ khi đơn còn "Chờ duyệt": đã xác nhận / đang giao thì phải
+ * liên hệ cửa hàng, nếu không kho và đối tác vận chuyển sẽ lệch trạng thái.
+ * Hoàn kho dùng lại đúng logic của updateOrderStatus để tránh hoàn hai lần
+ * (cờ orders.stock_returned chặn điều đó).
+ */
+function cancelOrderByUser(userId, code, reason) {
+  const order = getOrderByCode(code, userId);
+
+  if (order.status === 'rejected') {
+    throw new ApiError(409, 'Đơn hàng này đã được huỷ trước đó.', 'already_cancelled');
+  }
+  if (order.status !== 'pending') {
+    throw new ApiError(409,
+      `Đơn hàng đang ở trạng thái "${STATUS_LABELS[order.status] || order.status}" nên không thể tự huỷ. Vui lòng liên hệ hỗ trợ.`,
+      'invalid_transition');
+  }
+
+  const note = reason == null ? '' : String(reason).trim().slice(0, 500);
+  return updateOrderStatus(order.id, 'rejected', {
+    changedBy: `user:${userId}`,
+    note: note ? `Khách huỷ: ${note}` : 'Khách tự huỷ đơn'
+  });
 }
 
 function nextOrderCode() {
@@ -790,6 +830,8 @@ module.exports = {
   updateVariant,
   listOrders,
   getOrder,
+  getOrderByCode,
+  cancelOrderByUser,
   createOrder,
   updateOrderStatus,
   registerUser,
