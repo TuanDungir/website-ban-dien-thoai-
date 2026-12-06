@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chi tiết sản phẩm | thegioidienthoai</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="support-widget.css">
 </head>
 <body>
 <div class="top-promo">SIÊU ƯU ĐÃI ĐIỆN THOẠI — THU CŨ ĐỔI MỚI, TIẾT KIỆM ĐẾN HÀNG TRIỆU ĐỒNG</div>
@@ -45,6 +46,7 @@
 
   <div class="pd-info">
    <span class="pd-brand" id="pdBrand"></span>
+   <div class="line-badge" id="pdLine"></div>
    <h1 id="pdName"></h1>
    <div class="rating" id="pdRating"></div>
 
@@ -123,6 +125,11 @@ function renderProductPage(){
  document.title=product.name+' | thegioidienthoai';
  document.getElementById('crumbName').textContent=product.name;
  document.getElementById('pdBrand').textContent=product.brand;
+ const pdLine=document.getElementById('pdLine');
+ if(pdLine){
+   if(product.line&&product.lineLogo)pdLine.innerHTML=`<span class="line-logo"><img src="${product.lineLogo}" alt="${product.line}"></span>${product.line}`;
+   else pdLine.innerHTML='';
+ }
  document.getElementById('pdName').textContent=product.name;
  try{
   if(typeof reviewStats==='function'){
@@ -188,7 +195,7 @@ function renderGallery(){
    <button class="nav-arrow next" onclick="stepImage(1)" aria-label="Ảnh sau">›</button>
    <span class="img-counter">${slot+1}/${imgs.length}</span>`:'');
  document.getElementById('thumbs').innerHTML=imgs.map((s,i)=>
-  `<div class="thumb ${i===slot?'active':''}" onclick="selectSlot(${i})"><img src="${s}" alt="Ảnh ${i+1}"></div>`).join('');
+  `<div class="thumb ${i===slot?'active':''}" onclick="selectSlot(${i})"><img src="${s}" alt="${product.name}"></div>`).join('');
 }
 
 function selectSlot(i){slot=i;renderGallery()}
@@ -285,7 +292,7 @@ function addToCart(){
   if(qty!=null&&qty<=0){showToast('Phiên bản này đã hết hàng. Vui lòng chọn màu hoặc dung lượng khác.');return;}
  }
  const v=(window.TG&&TG.findVariant)?TG.findVariant(product.id,selectedMem,selectedColor):null;
- const added=tgddCartAdd({
+ tgddCartAdd({
   productId:product.id,
   variantId:v?v.id:null,
   name:product.name,
@@ -294,7 +301,6 @@ function addToCart(){
   color:selectedColor||'',
   price:priceFor(product,selectedMem)
  },1);
- if(!added)return;
  showToast(`Đã thêm ${product.name} ${memoryLabel(product,selectedMem)}${selectedColor?' '+selectedColor:''} vào giỏ hàng.`);
  tgddRenderCartCount();
 }
@@ -311,7 +317,7 @@ function buyNow(){
   return;
  }
  const v=(window.TG&&TG.findVariant)?TG.findVariant(product.id,selectedMem,selectedColor):null;
- const added=tgddCartAdd({
+ tgddCartAdd({
   productId:product.id,
   variantId:v?v.id:null,
   name:product.name,
@@ -320,11 +326,11 @@ function buyNow(){
   color:selectedColor||'',
   price:priceFor(product,selectedMem)
  },1);
- if(!added)return;
  location.href='checkout.html?step=address';
 }
 document.getElementById('searchForm').addEventListener('submit',e=>{e.preventDefault();location.href='index.html?q='+encodeURIComponent(document.getElementById('searchInput').value)});
 document.addEventListener('DOMContentLoaded',()=>{tgddRenderHeader();tgddRenderCartCount()});
 </script>
+<script src="support-widget.js"></script>
 </body>
 </html>

@@ -478,7 +478,8 @@ const productInfoByName={
  'samsung galaxy a37 5g':6,
  'iphone 17':7,
  'realme c100x':9,
- 'iphone 16 pro max':12
+ 'iphone 16 pro max':12,
+ 'samsung galaxy a57 5g':15
 };
 function getProductInfo(product){
  if(!product||typeof productInfo==='undefined')return null;

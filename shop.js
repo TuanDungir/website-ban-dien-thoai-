@@ -22,20 +22,22 @@ function tgddCartLineId(p) {
 }
 
 function tgddCartAdd(item, qty) {
+  if (window.TG && TG.productList && TG.variantStock) {
+    const product = TG.productList().find((p) => String(p.id) === String(item.productId));
+    if (product && TG.variantStock(product, item.mem, item.color) === 0) {
+      if (typeof showToast === 'function') showToast('Sản phẩm này hiện đã hết hàng.');
+      return null;
+    }
+  }
+
   const list = tgddCart();
   const id = tgddCartLineId(item);
+  const amount = Number.isFinite(Number(qty))
+    ? Math.max(1, Math.min(99, Math.trunc(Number(qty) || 1)))
+    : 1;
   const found = list.find((x) => tgddCartLineId(x) === id);
-  const increment = Number(qty == null ? 1 : qty);
-  if (!Number.isInteger(increment) || increment < 1) return null;
-  const quantity = Math.min(99, (found ? found.qty : 0) + increment);
-  const product = window.TG && TG.productList ? TG.productList().find(p => p.id === Number(item.productId)) : null;
-  const stock = product && TG.variantStock ? TG.variantStock(product, item.memory || item.mem, item.color || '') : null;
-  if (stock != null && quantity > stock) {
-    showToast('Phiên bản này chỉ còn ' + stock + ' sản phẩm.');
-    return null;
-  }
-  if (found) found.qty = quantity;
-  else list.push(Object.assign({}, item, { qty: quantity }));
+  if (found) found.qty = Math.min(99, (Number(found.qty) || 0) + amount);
+  else list.push(Object.assign({}, item, { qty: amount }));
   tgddSaveCart(list);
   return list;
 }
@@ -44,9 +46,7 @@ function tgddCartSetQty(lineId, qty) {
   const list = tgddCart();
   const item = list.find((x) => tgddCartLineId(x) === lineId);
   if (!item) return;
-  const quantity = Number(qty);
-  if (!Number.isFinite(quantity)) return;
-  item.qty = Math.max(1, Math.min(99, Math.trunc(quantity)));
+  item.qty = Math.max(1, Math.min(99, qty));
   tgddSaveCart(list);
 }
 
@@ -67,6 +67,90 @@ function tgddRenderCartCount() {
   document.querySelectorAll('[data-cart-count]').forEach((el) => {
     el.textContent = '(' + tgddCartCount() + ')';
   });
+}
+
+/* ---------- Modal giỏ hàng (popup khi thêm vào giỏ) ---------- */
+function tgddCartOpen() {
+  const m = document.getElementById('cartModal');
+  if (m) m.classList.add('open');
+  tgddCartRender();
+}
+
+function tgddCartClose() {
+  const m = document.getElementById('cartModal');
+  if (m) m.classList.remove('open');
+}
+
+function tgddCartRender() {
+  const box = document.getElementById('cartList');
+  const totalEl = document.getElementById('cartTotal');
+  if (!box) return;
+  const list = tgddCart();
+  if (!list.length) {
+    box.innerHTML = '<div class="cart-empty"><div>🛒</div><div>Giỏ hàng đang trống</div><p style="color:var(--muted);font-size:13px;margin:6px 0 0">Thêm sản phẩm để tiếp tục mua sắm.</p></div>';
+    if (totalEl) totalEl.textContent = '0₫';
+    return;
+  }
+  let total = 0;
+  const allChecked = list.every((l) => co && co.selected && co.selected[tgddCartLineId(l)]);
+  const rows = list.map((l) => {
+    const lineId = tgddCartLineId(l);
+    const checked = (co && co.selected && co.selected[lineId]) !== undefined ? co.selected[lineId] : true;
+    const lineTotal = Number(l.price || 0) * Number(l.qty || 1);
+    if (checked) total += lineTotal;
+    const img = l.img || '';
+    return '<div class="cart-row">' +
+      '<input type="checkbox" ' + (checked ? 'checked' : '') + ' onchange="tgddCartToggleLine(\'' + tgddEsc(lineId) + '\')" aria-label="Chọn ' + tgddEsc(l.name || 'Sản phẩm') + '">' +
+      (img ? '<div class="thumb"><img src="' + tgddEsc(img) + '" alt=""></div>' : '<div class="thumb">📦</div>') +
+      '<div class="info">' +
+      '<div class="name">' + tgddEsc(l.name || 'Sản phẩm') + '</div>' +
+      '<div class="var">' + tgddEsc(l.mem || '') + (l.color ? ' · ' + tgddEsc(l.color) : '') + '</div>' +
+      '</div>' +
+      '<div class="price">' + tgddMoney(lineTotal) + '</div>' +
+      '<div>' +
+      '<div class="qty"><button type="button" onclick="tgddCartSetQtyLine(\'' + tgddEsc(lineId) + '\',-1)">−</button>' +
+      '<span>' + (l.qty || 1) + '</span>' +
+      '<button type="button" onclick="tgddCartSetQtyLine(\'' + tgddEsc(lineId) + '\',1)">+</button></div>' +
+      '<button class="rm" onclick="tgddCartRemoveLine(\'' + tgddEsc(lineId) + '\')">Xoá</button>' +
+      '</div>' +
+      '</div>';
+  }).join('');
+  box.innerHTML = '<label class="consent-check" style="border:0;padding:0 0 10px"><input type="checkbox" ' + (allChecked ? 'checked' : '') + ' onchange="tgddCartToggleAll(this.checked)"><span><b>Chọn tất cả</b></span></label>' +
+    '<div class="cart-list">' + rows + '</div>';
+  if (totalEl) totalEl.textContent = tgddMoney(total);
+}
+
+function tgddCartToggleLine(lineId) {
+  if (!co) co = {};
+  if (!co.selected) co.selected = {};
+  if (co.selected[lineId]) delete co.selected[lineId];
+  else co.selected[lineId] = true;
+  tgddCartRender();
+  tgddRenderCartCount();
+}
+
+function tgddCartToggleAll(on) {
+  if (!co) co = {};
+  if (!co.selected) co.selected = {};
+  tgddCart().forEach((l) => {
+    const id = tgddCartLineId(l);
+    if (on) co.selected[id] = true; else delete co.selected[id];
+  });
+  tgddCartRender();
+  tgddRenderCartCount();
+}
+
+function tgddCartSetQtyLine(lineId, delta) {
+  tgddCartSetQty(lineId, (tgddCart().find((x) => tgddCartLineId(x) === lineId) || {}).qty || 1 + delta);
+  tgddCartRender();
+  tgddRenderCartCount();
+}
+
+function tgddCartRemoveLine(lineId) {
+  tgddCartRemove(lineId);
+  if (co && co.selected) delete co.selected[lineId];
+  tgddCartRender();
+  tgddRenderCartCount();
 }
 
 /* ---------- Địa chỉ nhận hàng (lưu trong tài khoản) ---------- */
