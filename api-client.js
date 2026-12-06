@@ -24,7 +24,12 @@
     socket: null,
     /* Hàng đợi render: trang gọi TG.onProducts để tự vẽ lại */
     productListeners: [],
-    orderListeners: []
+    orderListeners: [],
+    /* Hỗ trợ trực tuyến: widget đăng ký để được báo khi có tin mới */
+    supportListeners: [],
+    support: { conversation: null, messages: [], unread: 0 },
+    /* Sổ địa chỉ nhận hàng nạp từ CSDL (xem api-overrides.js) */
+    addresses: []
   };
   window.TG = TG;
 
@@ -71,7 +76,7 @@
 
     const memoryPrices = {};
     const memoryOld = {};
-    const colorImages = Object.assign({}, specs.colorImages || {});
+    const colorImages = {};
     const variantMap = {};
 
     /* Duyệt theo thứ tự biến thể từ API (đã sắp theo sort_order) để
@@ -84,8 +89,15 @@
       }
       if (v.color) {
         colorImages[v.color] = colorImages[v.color] || [];
-        if (v.image && colorImages[v.color].indexOf(v.image) < 0) {
-          colorImages[v.color].push(v.image);
+        if (v.image) {
+          let imgs = [];
+          try {
+            const parsed = JSON.parse(v.image);
+            imgs = Array.isArray(parsed) ? parsed.map(String) : [String(v.image)];
+          } catch (_) { imgs = [String(v.image)]; }
+          for (const u of imgs) {
+            if (u && colorImages[v.color].indexOf(u) < 0) colorImages[v.color].push(u);
+          }
         }
       }
     }
@@ -99,6 +111,38 @@
     }
 
     const firstMemory = memories[0] || 'Tiêu chuẩn';
+    const firstImg = p.image || 'images/ip17-den-1.jpg';
+
+    /* Ảnh đại diện bên ngoài (trang chủ/thẻ sản phẩm): ưu tiên ảnh của biến thể
+       đầu tiên nếu biến thể đó có ảnh, ngược lại lấy ảnh chính của dòng máy. */
+    const firstVariant = variants[0] || {};
+    let firstVariantImg = '';
+    if (firstVariant.image) {
+      try {
+        const parsed = JSON.parse(firstVariant.image);
+        firstVariantImg = Array.isArray(parsed) ? (parsed[0] || '') : String(firstVariant.image);
+      } catch (_) { firstVariantImg = String(firstVariant.image); }
+    }
+    const img = firstVariantImg || firstImg;
+
+    /* Gom toàn bộ ảnh từ mọi biến thể thành extraImages (gallery trang chi tiết),
+       áp dụng cho TẤT CẢ máy. Loại trùng và loại ảnh đã dùng làm màu/đại diện. */
+    const allVariantImages = [];
+    for (const v of variants) {
+      if (!v.image) continue;
+      let imgs = [];
+      try {
+        const parsed = JSON.parse(v.image);
+        if (Array.isArray(parsed)) imgs = parsed.map(String);
+        else imgs = [String(v.image)];
+      } catch (_) { imgs = [String(v.image)]; }
+      for (const u of imgs) {
+        if (u && allVariantImages.indexOf(u) < 0) allVariantImages.push(u);
+      }
+    }
+    const usedImages = new Set(Object.values(colorImages).flat().filter(Boolean));
+    usedImages.add(img);
+    const extraImages = allVariantImages.filter(u => !usedImages.has(u));
 
     return {
       id: p.id,
@@ -111,8 +155,8 @@
       memoryPrices,
       memoryOld,
       colorImages,
-      extraImages: specs.extraImages || [],
-      memoryRam: specs.memoryRam || {},
+      extraImages,
+      img,
       variantMap,
       /* Tồn kho theo từng biến thể để giao diện cảnh báo hết hàng */
       stockByVariant: variants.reduce((m, v) => { m[v.id] = v.stock; return m; }, {}),
@@ -124,10 +168,10 @@
       gift: specs.gift || 'Quà tặng theo chương trình',
       rating: specs.rating || 4.8,
       sold: specs.sold || '0',
-      img: p.image || 'images/ip17-den-1.jpg',
+      img: firstImg,
       stock: p.stock,
       specs,
-      featured: specs.featured ?? p.id
+      featured: p.id
     };
   }
   TG.toLegacyProduct = toLegacyProduct;
@@ -320,24 +364,26 @@
   TG.normalizeUser = normalizeUser;
 
   function rememberUser(user) {
-    let cached = null;
-    try { cached = JSON.parse(localStorage.getItem(USER_DATA_KEY) || 'null'); } catch (_) {}
-    const previous = TG.user || cached;
-    const merged = previous && previous.id === user.id ? Object.assign({}, previous, user) : user;
-    TG.user = normalizeUser(merged);
+    const normalized = normalizeUser(user);
+    if (TG.user && TG.user.id === user.id && !Array.isArray(user.addresses)) {
+      normalized.addresses = TG.user.addresses || [];
+    }
+    TG.user = normalized;
     try {
-      localStorage.setItem(USER_DATA_KEY, JSON.stringify(TG.user));
+      localStorage.setItem(USER_DATA_KEY, JSON.stringify(normalized));
     } catch (_) {}
   }
+  TG.rememberUser = rememberUser;
 
   TG.currentUser = () => TG.user;
-  TG.rememberUser = rememberUser;
 
   async function register(payload) {
     const data = await api('/auth/register', { method: 'POST', body: payload, auth: false });
     try { localStorage.setItem(USER_TOKEN_KEY, data.token); } catch (_) {}
     rememberUser(data.user);
     connectSocket();
+    /* Tài khoản mới -> sổ địa chỉ rỗng, xoá đệm cũ nếu có */
+    TG.addresses = [];
     return data.user;
   }
   TG.register = register;
@@ -347,6 +393,11 @@
     try { localStorage.setItem(USER_TOKEN_KEY, data.token); } catch (_) {}
     rememberUser(data.user);
     connectSocket();
+    /* Widget hỗ trợ: báo đã đăng nhập. Giữ nguyên trạng thái có sẵn để
+       widget tự hỏi lại số tin chưa đọc qua /support/me/unread. */
+    try { TG.supportListeners.forEach((fn) => fn(TG.support)); } catch (_) {}
+    /* Nạp sổ địa chỉ của tài khoản vừa đăng nhập */
+    try { if (typeof window.tgddAddressesLoad === 'function') await window.tgddAddressesLoad(); } catch (_) {}
     return data.user;
   }
   TG.login = login;
@@ -357,7 +408,11 @@
       localStorage.removeItem(USER_DATA_KEY);
     } catch (_) {}
     TG.user = null;
+    TG.support = { conversation: null, messages: [], unread: 0 };
+    TG.addresses = [];
     if (TG.socket) { TG.socket.disconnect(); TG.socket = null; }
+    /* Widget hỗ trợ trở về màn hình "đăng nhập để chat" */
+    try { TG.supportListeners.forEach((fn) => fn(TG.support)); } catch (_) {}
   }
   TG.logout = logout;
 
@@ -374,9 +429,12 @@
       rememberUser(me);
       TG.orders = orders.map(toLegacyOrder);
       TG.user.orders = TG.orders;
-      if (typeof window.tgddRenderHeader === 'function') window.tgddRenderHeader();
       connectSocket();
       TG.orderListeners.forEach((fn) => { try { fn(TG.orders); } catch (_) {} });
+      /* Widget hỗ trợ: biết đã có phiên để nạp badge / mở khung chat */
+      try { TG.supportListeners.forEach((fn) => fn(TG.support)); } catch (_) {}
+      /* Sổ địa chỉ nằm trong CSDL -> nạp lại mỗi lần khôi phục phiên */
+      try { if (typeof window.tgddAddressesLoad === 'function') await window.tgddAddressesLoad(); } catch (_) {}
       return TG.user;
     } catch (e) {
       if (e.status === 401 || e.status === 403) {
@@ -411,12 +469,23 @@
   };
 
   /* ------------------------------ Realtime ------------------------------ */
-  function connectSocket() {
-    if (!window.io || TG.socket) return;
+  function connectSocket(force) {
+    if (!window.io) return;
+
+    /* Đã có socket nhưng token vừa đổi (đăng nhập / đăng xuất) -> phải kết nối
+       lại, nếu không socket vẫn mang danh tính khách vãng lai và KHÔNG nhận được
+       tin nhắn hỗ trợ gửi riêng cho user:<id>. */
+    if (TG.socket) {
+      const nowToken = token();
+      if (!force && TG.socket.__tgToken === nowToken) return;
+      TG.socket.disconnect();
+      TG.socket = null;
+    }
     /* Khách CHƯA đăng nhập vẫn phải kết nối: họ cần thấy giá mới, tồn kho
        và sản phẩm vừa thêm. Server đưa khách vãng lai vào room 'public'
        và chỉ gửi sự kiện công khai (product:*), không gửi dữ liệu đơn hàng. */
     const socket = io(token() ? { auth: { token: token() } } : {});
+    socket.__tgToken = token();
     TG.socket = socket;
 
     socket.on('product:stock', ({ id, stock, variantMap, stockByMemory, threshold }) => {
@@ -474,8 +543,79 @@
         setTimeout(() => { location.href = 'index.html'; }, 1500);
       }
     });
+
+    /* ---- Hỗ trợ trực tuyến ----
+       Server gửi tin mới cho room user:<id> nên mọi tab của khách đều nhận.
+       Widget (support-widget.js) đăng ký qua TG.onSupport để tự vẽ lại. */
+    socket.on('support:message', ({ conversation, message }) => {
+      if (!conversation || !TG.user || conversation.userId !== TG.user.id) return;
+      const box = TG.support;
+      box.conversation = conversation;
+      if (message && !box.messages.some((m) => m.id === message.id)) {
+        box.messages.push(message);
+      }
+      /* Tin của admin -> tăng badge nếu khung chat đang đóng */
+      if (message && message.senderKind === 'admin') {
+        if (typeof TG.supportIsOpen !== 'function' || !TG.supportIsOpen()) {
+          box.unread = (box.unread || 0) + 1;
+        } else {
+          /* Đang mở khung -> báo server đã đọc */
+          TG.supportMarkRead();
+        }
+      }
+      TG.supportListeners.forEach((fn) => { try { fn(box); } catch (_) {} });
+    });
+
+    socket.on('support:read', ({ conversationId, by }) => {
+      if (by === 'user') return;
+      const box = TG.support;
+      if (box.conversation && box.conversation.id === conversationId) {
+        box.conversation.unreadForUser = 0;
+      }
+      TG.supportListeners.forEach((fn) => { try { fn(box); } catch (_) {} });
+    });
   }
   TG.connectSocket = connectSocket;
+
+  /* ------------------------------ Hỗ trợ trực tuyến ------------------------------ */
+  /* Khách mở khung chat: nạp hội thoại + toàn bộ tin nhắn từ server. */
+  async function supportOpen() {
+    const conv = await api('/support/me');
+    TG.support.conversation = conv;
+    TG.support.messages = conv.messages || [];
+    TG.support.unread = 0;
+    TG.supportListeners.forEach((fn) => { try { fn(TG.support); } catch (_) {} });
+    return conv;
+  }
+  TG.supportOpen = supportOpen;
+
+  /* Chỉ lấy badge chưa đọc — không tạo hội thoại rỗng */
+  async function supportUnread() {
+    return api('/support/me/unread');
+  }
+  TG.supportUnread = supportUnread;
+
+  async function supportSend(body) {
+    if (!TG.support.conversation) await supportOpen();
+    const msg = await api('/support/me/messages', { method: 'POST', body: { body } });
+    /* Echo qua socket sẽ thêm vào; nhưng nếu socket chưa nối thì thêm tại đây */
+    if (!TG.support.messages.some((m) => m.id === msg.id)) {
+      TG.support.messages.push(msg);
+    }
+    TG.supportListeners.forEach((fn) => { try { fn(TG.support); } catch (_) {} });
+    return msg;
+  }
+  TG.supportSend = supportSend;
+
+  async function supportMarkRead() {
+    if (!TG.support.conversation) return;
+    TG.support.unread = 0;
+    try { await api('/support/me/read', { method: 'POST' }); } catch (_) { /* im lặng */ }
+  }
+  TG.supportMarkRead = supportMarkRead;
+
+  TG.onSupport = (fn) => { TG.supportListeners.push(fn); };
+  TG.supportSnapshot = () => TG.support;
 
   /* ------------------------------ Chuyển đổi đơn hàng ------------------------------ */
   /* API trả JSON có cấu trúc riêng; giao diện cũ đọc { id, date, status, total,
@@ -492,6 +632,9 @@
       subtotal: o.totalAmount,
       discount: 0,
       shippingFee: 0,
+      payAmount: o.paymentMethod === 'deposit'
+        ? Math.round(Number(o.totalAmount) / 2)
+        : o.totalAmount,
       qty: (o.items || []).reduce((s, i) => s + i.quantity, 0),
       items: (o.items || []).map((i) => i.productName + ' ×' + i.quantity).join('; '),
       itemLines: (o.items || []).map((i) => ({
@@ -505,7 +648,6 @@
       })),
       /* Thông tin giao hàng đã chốt khi đặt */
       payMethod: o.paymentMethod || 'cod',
-      payAmount: o.paymentMethod === 'deposit' ? Math.round(o.totalAmount / 2) : o.totalAmount,
       address: (o.shippingAddress || o.receiverName)
         ? {
             name: o.receiverName,
@@ -538,6 +680,15 @@
        ngay sau lần vẽ đầu tiên để web hiện đúng số admin vừa chỉnh. */
     if (!TG.online) { try { TG.applyLocalAdminStock(); } catch (_) {} }
     await restoreSession();
+    /* Nạp sổ địa chỉ từ CSDL SAU khi biết phiên đăng nhập — trước bước này
+       tgddAddresses() sẽ trả rỗng, khiến khách tưởng mất địa chỉ đã lưu. */
+    if (TG.user && typeof window.tgddAddressesLoad === 'function') {
+      try { await window.tgddAddressesLoad(); } catch (_) {}
+    }
+    /* Hiển thị thông tin tài khoản trên header sau khi khôi phục phiên */
+    if (typeof window.tgddRenderHeader === 'function') {
+      try { window.tgddRenderHeader(); } catch (_) {}
+    }
     /* Kết nối realtime cho MỌI khách (kể cả chưa đăng nhập) để nhận được
        thay đổi giá / tồn kho / sản phẩm từ admin. */
     connectSocket();
@@ -547,9 +698,6 @@
     /* Trang chi tiết đơn: vẽ lại sau khi danh sách đơn đã nạp từ API */
     if (typeof window.renderOrderPage === 'function') {
       try { window.renderOrderPage(); } catch (_) {}
-    }
-    if (typeof window.payInit === 'function') {
-      try { window.payInit(); } catch (_) {}
     }
   });
 

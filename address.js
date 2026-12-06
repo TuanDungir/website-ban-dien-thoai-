@@ -171,7 +171,7 @@ const tgddAddrState = {
 
 function tgddAddrFormOpen(mode, addr) {
   tgddAddrState.mode = mode || 'new';
-  tgddAddrState.id = addr ? addr.id : null;
+  tgddAddrState.id = addr ? String(addr.id) : null;
   tgddAddrState.lat = addr && addr.lat ? addr.lat : null;
   tgddAddrState.lon = addr && addr.lon ? addr.lon : null;
 
@@ -257,7 +257,17 @@ function tgddAddrFormSubmit() {
   const id = tgddAddressSave(addr);
   showToast(tgddAddrState.mode === 'edit' ? 'Đã cập nhật địa chỉ.' : 'Đã lưu địa chỉ nhận hàng.');
   tgddAddrFormClose();
-  if (typeof onAddressSaved === 'function') onAddressSaved(id);
+
+  /* id trả về có thể là id tạm (khi lưu qua API). Đợi server xác nhận rồi
+     mới báo cho trang gọi, để trang thanh toán chọn đúng địa chỉ vừa lưu. */
+  const saved = window.tgddAddressesLastSaved;
+  if (saved && typeof saved.then === 'function') {
+    saved.then((rec) => {
+      if (typeof onAddressSaved === 'function') onAddressSaved(rec ? rec.id : id);
+    });
+  } else if (typeof onAddressSaved === 'function') {
+    onAddressSaved(id);
+  }
 }
 
 function tgddAddrFormClose() {

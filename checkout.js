@@ -119,7 +119,7 @@ function coRenderSummary() {
 /* ---------- Bước 1: địa chỉ ---------- */
 function coCurrentAddress() {
   const list = tgddAddresses();
-  return list.find((a) => a.id === co.addrId) || tgddDefaultAddress();
+  return list.find((a) => String(a.id) === String(co.addrId)) || tgddDefaultAddress();
 }
 
 function coRenderAddress() {
@@ -129,7 +129,7 @@ function coRenderAddress() {
   if (!co.addrId && list.length) co.addrId = tgddDefaultAddress().id;
 
   const cards = list.map((a) => {
-    const sel = a.id === co.addrId;
+    const sel = String(a.id) === String(co.addrId);
     return '<label class="addr-pick ' + (sel ? 'sel' : '') + '">' +
       '<input type="radio" name="addr" ' + (sel ? 'checked' : '') + ' onchange="coPickAddress(\'' + a.id + '\')">' +
       '<div style="min-width:0">' +
@@ -140,6 +140,7 @@ function coRenderAddress() {
         a.lat.toFixed(5) + ', ' + a.lon.toFixed(5) + '</div>' : '') +
       '</div>' +
       '<div class="acts">' +
+      (a.default ? '' : '<a onclick="event.preventDefault();coSetDefaultAddress(\'' + a.id + '\')">✓ Mặc định</a>') +
       '<a onclick="event.preventDefault();coEditAddress(\'' + a.id + '\')">✎ Sửa</a>' +
       '<a class="del" onclick="event.preventDefault();coDeleteAddress(\'' + a.id + '\')">🗑 Xoá</a>' +
       '</div></label>';
@@ -176,7 +177,7 @@ function coNewAddress() {
 }
 
 function coEditAddress(id) {
-  const a = tgddAddresses().find((x) => x.id === id);
+  const a = tgddAddresses().find((x) => String(x.id) === String(id));
   if (!a) return;
   co.editingAddr = a;
   coRenderAddress();
@@ -184,8 +185,27 @@ function coEditAddress(id) {
 
 function coDeleteAddress(id) {
   tgddAddrDelete(id);
-  if (co.addrId === id) co.addrId = null;
-  coRenderAddress();
+  if (String(co.addrId) === String(id)) co.addrId = null;
+  /* Đợi server chốt sổ địa chỉ rồi vẽ lại, tránh hiện danh sách cũ */
+  if (window.tgddAddressesLastSaved && window.tgddAddressesLastSaved.then) {
+    window.tgddAddressesLastSaved.then(() => {
+      const def = tgddDefaultAddress();
+      if (!co.addrId && def) co.addrId = def.id;
+      coRenderAddress();
+    });
+  } else {
+    const def = tgddDefaultAddress();
+    if (!co.addrId && def) co.addrId = def.id;
+    coRenderAddress();
+  }
+}
+
+function coSetDefaultAddress(id) {
+  Promise.resolve(tgddAddressSetDefault ? tgddAddressSetDefault(id) : null).then(() => {
+    co.addrId = id;
+    coRenderAddress();
+    showToast('Đã đặt làm địa chỉ mặc định.');
+  });
 }
 
 function coRenderAddrForm() {
@@ -230,7 +250,7 @@ function coRenderCart() {
   const rows = list.map((l) => {
     const id = tgddCartLineId(l);
     const p = getProduct(l.productId) || {};
-    const img = (p.colorImages && l.color && p.colorImages[l.color] && p.colorImages[l.color][0]) || p.img || '';
+    const img = (p.img && p.img.indexOf('images/products/') === 0) ? p.img : ((p.colorImages && l.color && p.colorImages[l.color] && p.colorImages[l.color][0]) || p.img || '');
     return '<div class="cart-row">' +
       '<input type="checkbox" ' + (co.selected[id] ? 'checked' : '') + ' onchange="coToggleLine(\'' + id + '\')" aria-label="Chọn ' + tgddEsc(l.name) + '">' +
       '<div class="thumb-sm"><img src="' + img + '" alt=""></div>' +
@@ -332,7 +352,7 @@ function coRenderPay() {
 
   const items = coSelectedLines().map((l) => {
     const p = getProduct(l.productId) || {};
-    const img = (p.colorImages && l.color && p.colorImages[l.color] && p.colorImages[l.color][0]) || p.img || '';
+    const img = (p.img && p.img.indexOf('images/products/') === 0) ? p.img : ((p.colorImages && l.color && p.colorImages[l.color] && p.colorImages[l.color][0]) || p.img || '');
     return '<div class="cart-row" style="grid-template-columns:64px minmax(0,1fr) auto">' +
       '<div class="thumb-sm" style="width:64px;height:64px"><img src="' + img + '" alt=""></div>' +
       '<div style="min-width:0"><div class="pname">' + tgddEsc(l.name) + '</div>' +
@@ -418,7 +438,6 @@ async function coPlaceOrder() {
   if (!addr) { showToast('Vui lòng chọn địa chỉ nhận hàng.'); return; }
 
   const lines = coSelectedLines();
-  if (!lines.length) { showToast('Vui lòng chọn ít nhất một sản phẩm.'); return; }
   const brandOf = (line) => {
     const p = products.find(x => x.id === line.productId);
     return p ? p.brand : 'Apple';
@@ -478,12 +497,27 @@ function coRender() {
   tgddRenderCartCount();
 }
 
+/* Sổ địa chỉ nạp bất đồng bộ -> vẽ lại bước địa chỉ khi có dữ liệu */
+window.addEventListener('tgdd:addresses-loaded', () => {
+  if (co.step === 'address' && !co.editingAddr) coRenderAddress();
+});
 document.addEventListener('DOMContentLoaded', () => {
   const step = new URLSearchParams(location.search).get('step');
   co.step = CO_STEPS.indexOf(step) >= 0 ? step : 'address';
-  if (co.step !== 'address' && !tgddAddresses().length) co.step = 'address';
   tgddRenderHeader();
   coRender();
+  /* Sổ địa chỉ đến từ CSDL: nạp xong thì tự chọn địa chỉ mặc định và vẽ lại.
+     Giữ nguyên bước người dùng yêu cầu nếu họ đã có ít nhất một địa chỉ. */
+  if (window.TG && TG.user && typeof tgddAddressesLoad === 'function') {
+    tgddAddressesLoad().then(() => {
+      if (!co.addrId) {
+        const def = tgddDefaultAddress();
+        if (def) co.addrId = def.id;
+      }
+      if (co.step !== 'address' && !tgddAddresses().length) co.step = 'address';
+      coRender();
+    });
+  }
 
   const form = document.getElementById('searchForm');
   if (form) form.addEventListener('submit', (e) => {

@@ -126,7 +126,8 @@ function renderOrders(user) {
         (o.address ? '<div class="order-meta">Giao đến: ' + esc(tgddAddrFull(o.address)) + '</div>' : '') +
         '<div class="order-meta" style="margin-top:4px">Ngày đặt: ' + fmtDate(o.date) + ' · Thanh toán: ' + fmtMoney(o.total) + '</div>' +
         (o.status === 'Chờ duyệt' && o.statusKey === 'pending'
-          ? '<div style="margin-top:10px"><span class="order-meta">Đơn đang chờ cửa hàng xác nhận.</span></div>'
+          ? '<div style="margin-top:10px"><span class="order-meta">Đơn đang chờ cửa hàng xác nhận.</span> ' +
+            '<button class="btn sm danger" onclick="event.stopPropagation();cancelOrder(\'' + esc(o.id) + '\')">Hủy đơn</button></div>'
           : '') +
         '</div>';
     }).join('');
@@ -181,7 +182,7 @@ function renderProfile(user) {
     '</div>';
   let body;
   if (profileSubTab === 'addr') {
-    const list = user.addresses || [];
+    const list = tgddAddresses();
     if (acctAddrEditing) {
       const editing = acctAddrEditing === 'new' ? null : acctAddrEditing;
       body = '<div class="sheet" style="padding:0;border:0">' +
@@ -196,6 +197,7 @@ function renderProfile(user) {
             '<br>' + esc(tgddAddrFull(a)) +
             (a.lat ? '<div class="order-meta" style="margin-top:4px">📍 Đã ghim ' + a.lat.toFixed(5) + ', ' + a.lon.toFixed(5) + '</div>' : '') +
             '<div style="margin-top:8px;display:flex;gap:14px">' +
+            (a.default ? '' : '<a style="color:#12b76a;cursor:pointer;font-size:13px" onclick="acctSetDefaultAddr(\'' + a.id + '\')">✓ Đặt mặc định</a>') +
             '<a style="color:var(--blue);cursor:pointer;font-size:13px" onclick="acctEditAddr(\'' + a.id + '\')">✎ Sửa</a>' +
             '<a style="color:var(--red);cursor:pointer;font-size:13px" onclick="acctDelAddr(\'' + a.id + '\')">🗑 Xoá</a></div></div>').join('')
         : '<div class="empty-state"><p>Bạn chưa lưu địa chỉ nào.</p></div>';
@@ -230,24 +232,7 @@ function esc(s) {
 
 function setProfileTab(t) { profileSubTab = t; render(); }
 
-async function saveProfile() {
-  if (window.TG && TG.user) {
-    const name = document.getElementById('pfName').value.trim();
-    const email = document.getElementById('pfEmail').value.trim();
-    if (!name) return showToast('Họ tên không được để trống.');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showToast('Email không hợp lệ.');
-    try {
-      const fresh = await TG.api('/me', { method: 'PUT', body: { fullName: name, email } });
-      TG.rememberUser(Object.assign({}, TG.user, fresh, {
-        birth: document.getElementById('pfBirth').value,
-        gender: document.querySelector('input[name="gender"]:checked')?.value || 'Anh'
-      }));
-      tgddRenderHeader();
-      render();
-      showToast('Đã cập nhật thông tin cá nhân.');
-    } catch (err) { showToast(err.message); }
-    return;
-  }
+function saveProfile() {
   const list = tgddUsers();
   const user = list.find(u => u.id === tgddCurrentUser().id);
   if (!user) return;
@@ -275,7 +260,7 @@ let acctAddrEditing = null;
 
 function acctNewAddr() { acctAddrEditing = 'new'; render(); }
 function acctEditAddr(id) {
-  const a = tgddAddresses().find(x => x.id === id);
+  const a = tgddAddresses().find(x => String(x.id) === String(id));
   if (!a) return;
   acctAddrEditing = a;
   render();
@@ -286,6 +271,12 @@ function acctDelAddr(id) {
   tgddAddressDelete(id);
   showToast('Đã xoá địa chỉ.');
   render();
+}
+/* Đặt một địa chỉ làm mặc định (server xử lý bỏ cờ ở các địa chỉ khác) */
+function acctSetDefaultAddr(id) {
+  Promise.resolve(tgddAddressSetDefault ? tgddAddressSetDefault(id) : null)
+    .then(() => { showToast('Đã đặt làm địa chỉ mặc định.'); render(); })
+    .catch(() => render());
 }
 /* address.js gọi lại sau khi lưu */
 function onAddressSaved() { acctAddrEditing = null; render(); }
@@ -302,6 +293,20 @@ function saveConsent() {
   });
   tgddSaveUsers(list);
   showToast('Đã cập nhật lựa chọn xử lý dữ liệu cá nhân.');
+}
+
+/* Khách hàng hủy đơn của mình (chỉ đơn đang chờ duyệt) */
+async function cancelOrder(code) {
+  if (!confirm('Bạn chắc chắn muốn hủy đơn #' + code + '?')) return;
+  try {
+    const ok = await tgddCancelOrder(code);
+    if (ok) {
+      showToast('Đã hủy đơn #' + code + '. Tồn kho đã được hoàn trả.');
+      render();
+    }
+  } catch (e) {
+    showToast(e.message || 'Không thể hủy đơn.');
+  }
 }
 
 function switchTab(tab) {
@@ -328,6 +333,11 @@ function render() {
   else if (currentTab === 'vouchers') box.innerHTML = renderVouchers(user);
   else box.innerHTML = renderProfile(user);
 }
+
+/* Sổ địa chỉ nạp bất đồng bộ từ CSDL -> vẽ lại khi có dữ liệu */
+window.addEventListener('tgdd:addresses-loaded', () => {
+  if (currentTab === 'profile' && profileSubTab === 'addr' && !acctAddrEditing) render();
+});
 
 document.addEventListener('DOMContentLoaded', () => {
   render();

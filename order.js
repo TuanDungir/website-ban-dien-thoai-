@@ -4,11 +4,80 @@
    Nhãn phải khớp với statusLabel mà API trả về để bước hiện tại được tô sáng. */
 const ORDER_FLOW = ['Chờ duyệt', 'Đã xác nhận', 'Đang giao', 'Đã giao'];
 
+/* Tiện ích dùng cho hộp thoại huỷ đơn (trang này nạp độc lập, không có
+   admin-pro.js nên phải tự khai báo). */
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function closeDialog() {
+  const ov = document.getElementById('overlay');
+  if (ov) ov.classList.remove('open');
+}
+
 function orderFmtDate(iso) {
   const d = new Date(iso);
   const pad = (n) => String(n).padStart(2, '0');
   return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' ' + pad(d.getDate()) + '/' +
     pad(d.getMonth() + 1) + '/' + d.getFullYear();
+}
+
+/* Khách hàng hủy đơn của mình (chỉ đơn đang chờ duyệt) */
+async function cancelOrder(code) {
+  const o = (window.TG && TG.orders) ? TG.orders.find((x) => x.code === code) : null;
+  if (!o) {
+    const order = tgddGetOrder(code);
+    if (!order) { showToast('Không tìm thấy đơn hàng.'); return; }
+  }
+  /* Hiện modal chọn lý do hủy */
+  const reasons = [
+    'Cần thay đổi SDT người nhận',
+    'Cần thay đổi thông tin đơn hàng (địa chỉ, thời gian giao, sản phẩm,…)',
+    'Phí giao hàng cao',
+    'Thời gian giao hàng chưa phù hợp',
+    'Tìm thấy chỗ khác giá tốt hơn',
+    'Phải đặt cả tiền trước',
+    'Không còn cần mua sản phẩm này',
+    'Lý do khác'
+  ];
+  let reasonDetail = '';
+  $('dlgTitle').firstChild.textContent = 'Vui lòng chia sẻ lý do bạn muốn hủy đơn hàng #' + code + '?';
+  let checkedHtml = reasons.map((r) =>
+    '<label class="consent-check"><input type="checkbox" name="cancelReason" value="' + esc(r) + '"><span>' + esc(r) + '</span></label>').join('');
+  $('dlgBody').innerHTML =
+    checkedHtml +
+    '<div class="consent-check" style="border-top:1px solid var(--line);padding-top:10px;margin-top:10px">' +
+    '<label style="display:block"><span>Lý do khác (nếu có):</span>' +
+    '<textarea id="cancelReasonNote" rows="3" placeholder="Nhập lý do chi tiết…" style="width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px"></textarea></label>' +
+    '</div>';
+  $('dlgFoot').innerHTML =
+    '<button class="btn ghost" onclick="closeDialog()">Hủy bỏ</button>' +
+    '<button class="btn" onclick="confirmCancelOrder(\'' + code + '\')">Xác nhận hủy</button>';
+  $('overlay').classList.add('open');
+}
+
+async function confirmCancelOrder(code) {
+  const boxes = document.querySelectorAll('input[name="cancelReason"]:checked');
+  const note = document.getElementById('cancelReasonNote');
+  if (!boxes.length) {
+    showToast('Vui lòng chọn ít nhất một lý do hủy.');
+    return;
+  }
+  const reasons = Array.from(boxes).map((b) => b.value).join('; ');
+  const fullReason = (note && note.value.trim() ? reasons + '; Chi tiết: ' + note.value.trim() : reasons);
+  closeDialog();
+  if (!confirm('Bạn chắc chắn muốn hủy đơn #' + code + '?')) return;
+  try {
+    const ok = await tgddCancelOrder(code, fullReason);
+    if (ok) {
+      showToast('Đã hủy đơn #' + code + '. Tồn kho đã được hoàn trả.');
+      setTimeout(() => { renderOrderPage(); }, 600);
+    }
+  } catch (e) {
+    showToast(e.message || 'Không thể hủy đơn.');
+  }
 }
 
 function orderMethodLabel(id) {
@@ -103,6 +172,9 @@ function renderOrderPage() {
     '<div class="sheet" style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">' +
     '<a class="btn-block btn-ghost" style="max-width:220px;text-align:center;display:inline-block" href="index.html">Tiếp tục mua sắm</a>' +
     '<a class="btn-block btn-outline" style="max-width:220px;text-align:center;display:inline-block" href="account.html">Quản lý đơn hàng</a>' +
+    (o.status === 'Chờ duyệt'
+      ? '<button class="btn-block" style="max-width:220px;background:var(--red);color:#fff;margin-top:10px;display:inline-block" onclick="cancelOrder(\'' + tgddEsc(o.id) + '\')">Hủy đơn hàng</button>'
+      : '') +
     '</div>';
 }
 

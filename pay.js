@@ -15,10 +15,19 @@ function payInit() {
       '<a class="btn-block" style="display:inline-block;max-width:240px;text-align:center" href="index.html">Về trang chủ</a></div>';
     return;
   }
-  const awaitingApiPayment = payOrder.statusKey === 'pending' && payOrder.payMethod !== 'cod';
-  if (payOrder.status !== 'Chờ thanh toán' && !awaitingApiPayment) {
-    location.replace('order.html?code=' + encodeURIComponent(payOrder.id));
-    return;
+  if (payOrder.status !== 'Chờ thanh toán' && payOrder.status !== 'pending') {
+    /* Nếu đơn đã được đánh dấu thanh toán (khách nhấn "Tôi đã chuyển khoản" trước đó)
+       thì xem lại chi tiết đơn thay vì bắt tạo lại QR. */
+    if (payOrder.status === 'Đang tiếp nhận' && payOrder.paid) {
+      location.replace('order.html?code=' + encodeURIComponent(payOrder.id));
+      return;
+    }
+    /* Các trạng thái khác (Đã giao, Đã huỷ…) cũng không cần hiện QR */
+    if (['Đã giao','Đã huỷ','Hoàn tất'].indexOf(payOrder.status) >= 0) {
+      location.replace('order.html?code=' + encodeURIComponent(payOrder.id));
+      return;
+    }
+    /* Mặc định: vẫn hiển thị trang QR để khách thanh toán */
   }
   startCountdown();
   renderPay();
@@ -38,11 +47,11 @@ function tickCountdown() {
   const ms = payRemaining();
   const expired = ms <= 0;
   const box = document.getElementById('qrExp');
+  const timeBox = document.getElementById('qrTime');
   if (box) {
     const m = Math.floor(ms / 60000);
     const s = Math.floor((ms % 60000) / 1000);
-    box.innerHTML = 'Hết hạn sau: <b>' + String(m).padStart(2, '0') + '</b> : <b>' +
-      String(s).padStart(2, '0') + '</b>';
+    if (timeBox) timeBox.innerHTML = String(m).padStart(2, '0') + ' : ' + String(s).padStart(2, '0');
     box.classList.toggle('warn', ms < 60000);
   }
   if (expired && !document.getElementById('qrExpired')) {
@@ -61,42 +70,58 @@ function renderPay() {
   const isDeposit = payOrder.payMethod === 'deposit';
   const addr = payOrder.address;
 
+  const qrUrl = 'images/qr-transfer.svg';
+
   document.getElementById('payBody').innerHTML =
-    '<div class="pay-head">' +
+    '<div class="pay-container">' +
+
+    '<div class="pay-title">' +
     '<h1>Đơn hàng chờ thanh toán</h1>' +
-    '<p>' + (isDeposit ? 'Bạn cần đặt cọc trước 50% để cửa hàng xử lý đơn.' :
-      'Bạn có thể thanh toán ngay hoặc thanh toán khi nhận hàng.') + '</p>' +
+    '<p>Mã QR minh họa; hãy cấu hình thông tin thanh toán trước khi sử dụng</p>' +
     '</div>' +
 
-    '<div class="qr-card">' +
-    '<p class="lead"><b>Quét mã QR</b> để chuyển khoản</p>' +
-    '<div class="qr-frame"><img src="images/qr-transfer.svg" alt="Mã QR chuyển khoản" width="280" height="280"></div>' +
-    '<div class="qr-exp" id="qrExp"></div>' +
-    '<p class="qr-warn">⚠ Chỉ có giá trị thanh toán 1 lần</p>' +
-    '<div class="qr-amt">' + tgddMoney(amount) + '</div>' +
-    (isDeposit ? '<p class="qr-warn" style="color:var(--muted)">Cọc 50% · còn lại ' +
+    '<div class="qr-box">' +
+    '<div class="qr-frame" id="qrFrame"><img id="qrImg" src="' + qrUrl + '" alt="Ma QR thanh toan" width="260" height="260" loading="lazy"></div>' +
+    '<div class="qr-timer" id="qrExp">Hết hạn sau: <b id="qrTime">05:00</b></div>' +
+    '<p class="qr-once">⚠ Chỉ có giá trị thanh toán 1 lần</p>' +
+    '<div class="qr-amount">' + tgddMoney(amount) + '</div>' +
+    (isDeposit ? '<p class="qr-deposit">Cọc 50% · còn lại ' +
       tgddMoney(payOrder.total - amount) + ' trả khi nhận hàng</p>' : '') +
     '<div class="qr-actions">' +
-    '<button class="btn-block btn-outline" style="max-width:220px" onclick="payRefresh()">↻ Làm mới mã QR</button>' +
-    '<button class="btn-block" style="max-width:220px" onclick="payConfirm()">Tôi đã chuyển khoản</button>' +
-    '</div></div>' +
-    '<div class="pay-alt">Hoặc chọn hình thức thanh toán khác' +
-    '<div class="pay-logos"><span>MoMo</span><span>VNPAY</span><span>ZaloPay</span>' +
-    '<span>SmartPay</span><span>Napas</span><span>Thẻ quốc tế</span></div>' +
-    '<button class="pay-more" style="margin-top:10px" onclick="paySwitchMethod()">' +
-    'Đổi phương thức thanh toán ⌄</button></div>' +
+    '<button class="btn-qr-refresh" onclick="payRefresh()">↻ Làm mới mã QR</button>' +
+    '<button class="btn-qr-confirm" onclick="payConfirm()">Tôi đã chuyển khoản</button>' +
+    '</div>' +
+    '</div>' +
 
-    '<div class="notice"><b>⚠ Lưu ý</b>' +
-    'Để tránh mất tiền vào tay kẻ mạo danh Shipper, bạn TUYỆT ĐỐI:' +
-    '<ul><li><b>KHÔNG</b> chuyển khoản cho người lạ khi chưa nhận hàng;</li>' +
-    '<li><b>KHÔNG</b> nhấn bất kì đường dẫn (link) lạ Shipper gửi.</li></ul></div>' +
+    '<button class="btn-notice" onclick="toggleNotice()">⚠ Lưu ý</button>' +
 
-    '<div class="sheet" style="margin-top:16px">' +
-    '<div class="sheet-head"><h2>Thông tin đơn ' + tgddEsc(payOrder.id) + '</h2>' +
-    '<a href="order.html?code=' + encodeURIComponent(payOrder.id) + '" style="color:var(--blue);font-size:13px;font-weight:700">Xem chi tiết ›</a></div>' +
-    (addr ? '<div class="sum-row"><span>Người nhận</span><span>' + tgddEsc(addr.name) + ' · ' + tgddEsc(addr.phone) + '</span></div>' +
-      '<div class="sum-row"><span>Giao đến</span><span style="text-align:right;max-width:62%">' + tgddEsc(tgddAddrFull(addr)) + '</span></div>' : '') +
-    '<div class="sum-row"><span>Tổng thanh toán</span><span><b>' + tgddMoney(payOrder.total) + '</b></span></div>' +
+    '<div class="notice-box" id="payNotice" style="display:none">' +
+    '<strong>⚠ Lưu ý</strong><br>' +
+    'Để tránh mất tiền vào tay kẻ mạo danh Shipper, bạn TUYỆT ĐỐI:<br>' +
+    '<ul style="margin:8px 0 0;padding-left:18px">' +
+    '<li><b>KHÔNG</b> chuyển khoản cho người lạ khi chưa nhận hàng;</li>' +
+    '<li><b>KHÔNG</b> nhấn bất kỳ đường dẫn (link) lạ Shipper gửi.</li>' +
+    '</ul>' +
+    '</div>' +
+
+    '<div class="order-info">' +
+    '<div class="info-row"><span>Mã đơn hàng:</span><span>' + tgddEsc(payOrder.id) + '</span></div>' +
+    '<div class="info-row"><span>Khách hàng:</span><span>' + tgddEsc((addr && addr.name) || payOrder.customerName || '—') +
+    ' · ' + tgddEsc((addr && addr.phone) || payOrder.customerPhone || '—') + '</span></div>' +
+    (addr ? '<div class="info-row"><span>Giao đến:</span><span>' + tgddEsc(tgddAddrFull(addr)) + '</span></div>' : '') +
+    '<div class="info-row total"><span>Tổng thanh toán:</span><span><b>' + tgddMoney(payOrder.total) + '</b></span></div>' +
+    '</div>' +
+
+    '<div class="qr-info" style="margin-top:12px;font-size:12px;color:var(--muted);text-align:left">' +
+    '<strong>Thông tin thanh toán:</strong><br>' +
+    'Mã QR này chỉ dùng minh họa; không sử dụng để chuyển khoản.' +
+    '</div>' +
+
+    '<div class="pay-footer">' +
+    '<button class="btn-home" onclick="location.href=\'index.html\'">Trang chủ</button>' +
+    '<button class="btn-pay" onclick="payConfirm()">Thanh toán</button>' +
+    '</div>' +
+
     '</div>';
 
   startCountdownTick();
@@ -112,16 +137,22 @@ function startCountdownTick() {
 
 function renderExpired() {
   const frame = document.querySelector('.qr-frame');
-  const exp = document.getElementById('qrExp');
+  const timer = document.getElementById('qrExp');
   if (!frame) return;
   frame.innerHTML = '<div class="qr-expired" id="qrExpired">' +
     '<div style="font-size:34px;line-height:1">⏱</div>' +
     '<p style="margin:10px 0 6px"><b>Mã QR đã hết hiệu lực</b></p>' +
     '<p style="margin:0;font-size:13px">Mã chỉ có giá trị 5 phút. Nhấn "Làm mới mã QR" để tạo mã mới và tiếp tục thanh toán.</p>' +
     '</div>';
-  if (exp) exp.innerHTML = 'Mã đã hết hạn';
-  const btn = document.querySelector('.qr-actions .btn-outline');
-  if (btn) btn.classList.add('btn-primary-glow');
+  if (timer) timer.innerHTML = 'Mã đã hết hạn';
+  const btn = document.querySelector('.btn-qr-refresh');
+  if (btn) btn.classList.add('btn-qr-glow');
+}
+
+function toggleNotice() {
+  const box = document.getElementById('payNotice');
+  if (!box) return;
+  box.style.display = (box.style.display === 'none') ? 'block' : 'none';
 }
 
 function payRefresh() {

@@ -391,5 +391,3 @@ function pwStrength(v) {
   bar.style.width = ['0%', '20%', '40%', '60%', '80%', '100%'][s];
   bar.style.background = ['#d92332', '#d92332', '#f5a000', '#f5a000', '#12b76a', '#12b76a'][s];
 }
-
-document.addEventListener('DOMContentLoaded', tgddRenderHeader);

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chi tiết đơn hàng | thegioidienthoai</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="support-widget.css">
 </head>
 <body>
 <div class="top-promo">SIÊU ƯU ĐÃI ĐIỆN THOẠI — THU CŨ ĐỔI MỚI, TIẾT KIỆM ĐẾN HÀNG TRIỆU ĐỒNG</div>
@@ -45,6 +46,16 @@
 <footer id="footer"><div><h3>Tổng đài hỗ trợ</h3><p>Mua hàng: 1900 0000</p><p>Hỗ trợ kỹ thuật: 1900 0001</p></div><div><h3>Về chúng tôi</h3><p>Giới thiệu thegioidienthoai</p><p>Chính sách bảo hành</p><p>Chính sách đổi trả</p></div><div><h3>Thông tin khác</h3><p>Hướng dẫn mua hàng</p><p>Hướng dẫn thanh toán</p><p>Điều khoản sử dụng</p></div><div><h3>Cam kết</h3><p>Thông tin sản phẩm minh họa cho đồ án.</p><p>Giá và ưu đãi là dữ liệu demo, không phải báo giá bán thực tế.</p></div></footer>
 <div class="toast" id="toast"></div>
 
+<!-- Hộp thoại chọn lý do huỷ đơn (order.js dùng) -->
+<div class="modal" id="overlay" onclick="if(event.target===this)closeDialog()">
+ <div class="dialog" style="max-width:520px;text-align:left">
+  <button class="close" onclick="closeDialog()" aria-label="Đóng">×</button>
+  <h3 id="dlgTitle" style="font-size:16px;margin:0 0 14px">Lý do huỷ đơn</h3>
+  <div id="dlgBody" style="max-height:52vh;overflow:auto"></div>
+  <div id="dlgFoot" style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px"></div>
+ </div>
+</div>
+
 <script src="data.js"></script>
 <script src="auth.js"></script>
 <script src="shop.js"></script>
@@ -54,5 +65,6 @@
 <script src="vn-address.js"></script>
 <script src="address.js"></script>
 <script src="order.js"></script>
+<script src="support-widget.js"></script>
 </body>
 </html>
